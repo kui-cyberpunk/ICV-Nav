@@ -1,4 +1,4 @@
-# 导航主循环：取图、更新记忆、模型决策、安全检查、短步执行并保存结果。
+# Navigation loop for perception, memory, model decisions, planning and flight logging.
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -36,7 +36,7 @@ from .motion import split_motion
 
 
 def candidate_approach(obs, grounding, fov, planner, max_step):
-    """沿模型所选物体的视线寻找可见短段；候选位置不会成为成功判据。"""
+    """Find a visible segment along the target ray without changing the arrival test."""
     box = np.asarray(grounding.get("bbox_norm"), dtype=float)
     if (grounding.get("target_visible") is not True or box.shape != (4,)
             or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)):
@@ -50,7 +50,7 @@ def candidate_approach(obs, grounding, fov, planner, max_step):
     start = np.asarray(obs.pose.position)
     for length in dict.fromkeys((max_step, min(2., max_step))):
         xy = start[:2] + ray[:2] * length / horizontal
-        # NED 的 Z 向下为正。先平飞，再尝试从遮挡下方接近。
+        # NED Z increases downward. Test descending, level and ascending approaches.
         for slope in (.5, .25, 0., -.25, -.5):
             motion = planner.plan_to_world(obs, obs.pose, (*xy, start[2]+length*slope),
                                            max_step_m=length*math.hypot(1., slope),
@@ -62,16 +62,16 @@ def candidate_approach(obs, grounding, fov, planner, max_step):
 
 def relative_destination(position, heading, direction, meters):
     if not math.isfinite(meters) or meters <= 0:
-        raise ValueError("移动距离必须为正数")
+        raise ValueError("Travel distance must be positive")
     x, y, z = position
-    if direction in {"上", "下"}:
-        return (x, y, z + (-meters if direction == "上" else meters))
-    yaw = math.radians(heading + {"前":0, "后":180, "左":-90, "右":90}[direction])
+    if direction in {"up", "down"}:
+        return (x, y, z + (-meters if direction == "up" else meters))
+    yaw = math.radians(heading + {"forward": 0, "backward": 180, "left": -90, "right": 90}[direction])
     return x + meters * math.cos(yaw), y + meters * math.sin(yaw), z
 
 
 def fly_relative_motion(backend, ego, obs, target, cfg, trajectory):
-    """同一指令始终跟踪一个世界目标。"""
+    """Track one fixed world target for the entire command."""
     meters = distance(obs.pose.position, target)
     tracking_id = uuid4().hex
     deadline = time.monotonic() + max(30., meters * 4)
@@ -88,10 +88,10 @@ def fly_relative_motion(backend, ego, obs, target, cfg, trajectory):
             else:
                 ok, info = backend.follow_track_sample(PoseState(plan.waypoint_ned, obs.pose.orientation))
                 if not ok:
-                    raise TakeoffCollision(f"定距移动途中发生碰撞：{info}")
+                    raise TakeoffCollision(f"Collision during relative motion: {info}")
             obs = backend.observe()
             trajectory.append(list(obs.pose.position))
-        raise TimeoutError("定距移动未到达指定位置")
+        raise TimeoutError("Relative motion did not reach the requested position")
     finally:
         backend.stop_tracking()
         backend.client.hoverAsync(vehicle_name=backend.vehicle_name).get()
@@ -101,14 +101,14 @@ def execute_motion(direction, amount, backend, ego_client, obs, cfg, trajectory)
     sim_cfg = cfg["simulator"]
     start_position = list(obs.pose.position)
     heading = backend.heading(obs.pose)
-    if direction in {"左转", "右转"}:
+    if direction in {"turn_left", "turn_right"}:
         if not math.isfinite(amount) or amount > 360:
-            raise ValueError("单条转向指令支持 0～360 度")
-        sign = -1 if direction == "左转" else 1
-        label = f"原地{direction} {amount:g} 度"
+            raise ValueError("A single turn must be between 0 and 360 degrees")
+        sign = -1 if direction == "turn_left" else 1
+        label = f"{direction.replace('_', ' ')} {amount:g} degrees"
         kind = "turn"
         print(label, flush=True)
-        # 每段小于半圈，避免绝对航向控制器在大角度时选择相反的短弧。
+        # Keep each turn below 180 degrees so the heading controller follows the requested direction.
         count = max(1, math.ceil(amount / 150))
         for part in range(1, count + 1):
             obs = backend.observe_heading(heading + sign * amount * part / count)
@@ -116,11 +116,11 @@ def execute_motion(direction, amount, backend, ego_client, obs, cfg, trajectory)
                      "actual_yaw_deg": backend.heading(obs.pose)}
     else:
         meters = amount if amount is not None else float(
-            sim_cfg.get("takeoff_height_m", 5) if direction == "上" else 5)
+            sim_cfg.get("takeoff_height_m", 5) if direction == "up" else 5)
         target = relative_destination(start_position, heading, direction, meters)
-        label = f"向{direction}飞 {meters:g} 米"
-        kind = "climb" if direction == "上" else "relative_move"
-        print(f"{label}，EGO 连续跟踪固定终点，不调用模型。", flush=True)
+        label = f"fly {direction} {meters:g} m"
+        kind = "climb" if direction == "up" else "relative_move"
+        print(f"{label}. EGO will track the destination without model calls.", flush=True)
         fly_relative_motion(backend, ego_client, obs, target, cfg, trajectory)
         obs = backend.observe()
         execution = {"status": kind + "_completed", "target_ned": list(target)}
@@ -138,7 +138,7 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
 
 def _save_crown_diagnostic(observation, grounding: dict[str, Any], rgb_path: Path,
                            max_depth_m: float) -> dict[str, Any] | None:
-    """保存模型树顶锚点的可视化，以及其中心 5×5 原始深度窗口。"""
+    """Save the model's treetop anchor and its raw 5x5 depth neighborhood."""
     anchor = np.asarray(grounding.get("anchor_uv"), dtype=float)
     if anchor.shape != (2,) or not np.isfinite(anchor).all():
         return None
@@ -151,7 +151,7 @@ def _save_crown_diagnostic(observation, grounding: dict[str, Any], rgb_path: Pat
     center_u = int(round(u_norm * (dw - 1)))
     center_v = int(round(v_norm * (dh - 1)))
 
-    # 固定输出 5×5；图像边缘以 null 补齐，避免把裁切窗口误看成完整窗口。
+    # Pad image edges with null to keep the depth patch at 5x5.
     matrix: list[list[float | None]] = []
     finite_valid: list[float] = []
     for row in range(center_v - 2, center_v + 3):
@@ -188,7 +188,7 @@ def _save_crown_diagnostic(observation, grounding: dict[str, Any], rgb_path: Pat
         except (TypeError, ValueError):
             bbox_pixels = None
 
-    # 画出中心锚点和所取 5×5 窗口的位置；窗口在 RGB 上按分辨率比例映射。
+    # Scale the depth patch to RGB coordinates and draw it around the anchor.
     rx = rw / dw
     ry = rh / dh
     patch_box = [
@@ -239,21 +239,21 @@ def _save_crown_diagnostic(observation, grounding: dict[str, Any], rgb_path: Pat
         "depth_patch_origin_uv": [center_u - 2, center_v - 2],
         "depth_patch_m": matrix,
         "depth_patch_metrics": metrics,
-        "legend": {"cyan_box": "模型提供的树木框", "red_yellow_cross": "模型树顶锚点",
-                   "green_box": "深度图中取值的 5×5 像素窗口"},
+        "legend": {"cyan_box": "Tree bounding box from the model", "red_yellow_cross": "Model treetop anchor",
+                   "green_box": "5x5 depth sample window"},
     }
     _write_json(json_path, metadata)
     metadata["metadata_json_path"] = str(json_path)
     return metadata
 
 
-# 运行用户输入的自由路线；从场景当前生成的起点开始，不借用数据集终点。
+# Free flight starts at the simulator spawn point without a reference endpoint.
 def run_instruction(cfg: dict[str, Any], scene_id: int, instruction: str,
                     max_steps: int = 5, config_path: str | None = None, *,
                     ego_client: EGOPlannerClient | None = None) -> Path:
     clean_instruction = instruction.strip()
     if not clean_instruction:
-        raise ValueError("路线指令不能为空")
+        raise ValueError("The route instruction cannot be empty")
     return _run_navigation(
         cfg=cfg,
         scene_id=scene_id,
@@ -266,7 +266,7 @@ def run_instruction(cfg: dict[str, Any], scene_id: int, instruction: str,
 
 
 def run_flight_session(cfg, scene_id, instruction, max_steps, config_path=None, ego_client=None):
-    """交互窗口持有仿真连接。每条指令单独记日志，整个会话共用请求预算。"""
+    """Keep one simulator connection and model budget per session. Log commands separately."""
     sim_cfg = dict(cfg["simulator"], scene_id=scene_id)
     backend = create_backend(sim_cfg)
     owns_ego = ego_client is None
@@ -277,20 +277,20 @@ def run_flight_session(cfg, scene_id, instruction, max_steps, config_path=None, 
     pending_question = ""
     try:
         if owns_ego:
-            print("起飞前正在连接 EGO-Planner……", flush=True)
+            print("Connecting to EGO-Planner before takeoff...", flush=True)
             ego.connect()
         else:
-            print("EGO-Planner 已提前连接。", flush=True)
+            print("EGO-Planner is already connected.", flush=True)
         backend.open()
         takeoff_ned = backend.prepare_navigation()
-        print("已达到起飞高度，进入悬停。", flush=True)
+        print("Takeoff altitude reached. Hovering.", flush=True)
         while True:
-            command = instruction.strip().rstrip("。！! ").strip()
-            if command in {"降落", "结束", "退出", "!quit"}:
+            command = instruction.strip().rstrip(".! ").strip()
+            if command.casefold() in {"land", "end", "exit", "quit", "!quit"}:
                 return last_output
             if command:
                 if pending_question:
-                    command = pending_question + "\n用户本次答复或新指令：" + command
+                    command = pending_question + "\nUser reply or new instruction: " + command
                     pending_question = ""
                 command_cfg = dict(cfg, sheet_exports=pending_exports,
                                    vlm=dict(cfg.get("vlm", {}), max_requests=remaining_budget))
@@ -301,10 +301,10 @@ def run_flight_session(cfg, scene_id, instruction, max_steps, config_path=None, 
                 if result["termination"] == "needs_clarification":
                     index = result["subgoals_confirmed"]
                     unresolved = [g["label"] for g in result["subgoals"][index:]]
-                    context = result["instruction"] if index == 0 else "只处理以下剩余事项"
-                    pending_question = f"待澄清指令：{context}。尚待处理：{unresolved}。已完成动作无需重做。"
+                    context = result["instruction"] if index == 0 else "Handle only the remaining tasks"
+                    pending_question = f"Clarify this instruction: {context}. Pending tasks: {unresolved}. Do not repeat completed actions."
 
-                print(f"本条记录：{last_output}，会话剩余模型请求 {remaining_budget} 次。", flush=True)
+                print(f"Command log: {last_output}. Remaining model requests: {remaining_budget}.", flush=True)
                 backend.stop_tracking()
                 backend.client.hoverAsync(vehicle_name=backend.vehicle_name).get()
                 backend.restore_camera()
@@ -315,7 +315,7 @@ def run_flight_session(cfg, scene_id, instruction, max_steps, config_path=None, 
                 if result["collision_count"] or os.getenv("UAV_EXPERIMENT_STAGE"):
                     return last_output
             try:
-                instruction = input("已悬停，请输入下一条指令（输入 降落 结束）：")
+                instruction = input("Hovering. Enter the next instruction or 'land' to finish: ")
                 from .experiment_sheet import select_task
                 instruction, sheet_task = select_task(instruction, sim_cfg.get("name"))
                 cfg = dict(cfg, sheet_task=sheet_task, sheet_start=time.monotonic())
@@ -348,10 +348,10 @@ def record_endpoint(path, backend, takeoff_ned):
         result["evaluation_pose"] = _endpoint_pose(backend, takeoff_ned)
         _write_json(path, result)
     except Exception as exc:
-        print(f"未能记录降落前实测位置，水平误差请人工核实：{exc}", flush=True)
+        print(f"Failed to record the pre-landing position. Verify horizontal error manually: {exc}", flush=True)
 
 
-# 共用数据集和自由路线的闭环；自由路线不生成虚假的基准成功率。
+# Only dataset routes have a reference endpoint for benchmark scoring.
 def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     episode: Episode | None, max_steps: int | None,
                     config_path: str | None, session=None, ego_client: EGOPlannerClient | None = None) -> Path:
@@ -363,16 +363,16 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
     planner_cfg = cfg.get("planner", {})
     planner_kind = str(planner_cfg.get("backend", "depth")).lower()
     if planner_kind not in {"depth", "ego"}:
-        raise ValueError(f"未知局部规划器：{planner_kind}")
+        raise ValueError(f"Unknown local planner: {planner_kind}")
     ego_only = planner_kind == "ego" and planner_cfg.get("obstacle_avoidance") == "ego_only"
     navigation_cfg = cfg.get("navigation", {})
     event_driven = bool(navigation_cfg.get("event_driven", False))
     owns_ego = planner_kind == "ego" and session is None and ego_client is None
     if planner_kind == "ego":
         if not getattr(backend, "physical_flight", False):
-            raise ValueError("EGO-Planner 接入仅支持当前 UE/CityEnviron 直连后端")
+            raise ValueError("EGO-Planner requires a direct UE or CityEnviron backend")
         if not event_driven:
-            raise ValueError("EGO-Planner 当前需要 event_driven 目标管理，以获得固定三维世界目标")
+            raise ValueError("EGO-Planner requires event_driven goal management for fixed 3D targets")
         if session is not None:
             ego_client = session[1]
         elif owns_ego:
@@ -437,7 +437,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
     target_depth_limit = float(navigation_cfg.get("max_depth_m", memory.max_depth_m))
     far_range = float(navigation_cfg.get("far_review_range_m", 40))
     level_approach = navigation_cfg.get("level_overhead_approach", False)
-    approach_goals = {}  # 同一子目标的固定观察点，绕障只更新局部航点。
+    approach_goals = {}  # Only local waypoints change during obstacle avoidance.
     steps: list[dict[str, Any]] = []
     trajectory: list[list[float]] = []
     feedback = ""
@@ -463,7 +463,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
         else f"{scene_tag}_interactive_{stamp}.json"
     )
     output = out_dir / output_name
-    last_progress = "运行初始化"
+    last_progress = "Initializing navigation"
 
     stack_log = None
 
@@ -479,7 +479,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
             return None
         message = str(failure)
         if isinstance(failure, KeyboardInterrupt) and not message:
-            message = "用户按 Ctrl+C 中断导航"
+            message = "User interrupted navigation with Ctrl+C"
         return {"type": type(failure).__name__, "message": message}
 
     def watch_after_model():
@@ -489,7 +489,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
         stop_stack_watch()
         try:
             stack_log = (frames_dir / "waiting_stack.log").open("a", encoding="utf-8")
-            print(datetime.now().isoformat(), "模型返回后等待超过 15 秒时记录线程位置", file=stack_log, flush=True)
+            print(datetime.now().isoformat(), "Thread dump after a delay of at least 15 s following a model response", file=stack_log, flush=True)
             faulthandler.dump_traceback_later(15, repeat=True, file=stack_log)
         except (OSError, RuntimeError):
             stop_stack_watch()
@@ -569,11 +569,11 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
         if interactive and progress_path is not None:
             try:
                 progress_path.parent.mkdir(parents=True, exist_ok=True)
-                # 每条记录单独写入，方便在阻塞时查看最后到达的阶段。
+                # Flush each event so stalled runs retain the last stage.
                 with progress_path.open("a", encoding="utf-8") as log:
                     log.write(line + "\n")
             except OSError:
-                print(f"无法写入进度日志，后续进度显示在窗口：{progress_path}", flush=True)
+                print(f"Cannot write {progress_path}. Progress will appear in this window.", flush=True)
                 progress_path = None
         checkpoint()
         if interactive and (announce or progress_path is None):
@@ -582,33 +582,33 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
     @contextmanager
     def stage(label, announce=True):
         tick = time.monotonic()
-        progress(f"{label} · 开始", announce)
+        progress(f"{label} - started", announce)
         try:
             yield
         except BaseException as exc:
-            progress(f"{label} · {type(exc).__name__}（{time.monotonic() - tick:.1f} 秒）", announce)
+            progress(f"{label} - {type(exc).__name__} ({time.monotonic() - tick:.1f} s)", announce)
             raise
         else:
-            if label.startswith("等待模型 API"):
+            if label.startswith("Model API request"):
                 watch_after_model()
-            progress(f"{label} · 完成（{time.monotonic() - tick:.1f} 秒）", announce)
+            progress(f"{label} - completed ({time.monotonic() - tick:.1f} s)", announce)
 
     def observe_heading(heading):
-        with stage(f"转向 {heading % 360:.1f}° 并采集 RGB-D"):
+        with stage(f"Turn to {heading % 360:.1f} degrees and capture RGB-D"):
             return backend.observe_heading(heading)
 
     if interactive:
-        progress(f"本条指令进度日志位于 {progress_path}；运行记录已开始写入 {output}")
+        progress(f"Progress log: {progress_path}. Saving the flight record to {output}")
 
     try:
         if owns_ego:
-            print('起飞前正在连接 EGO-Planner……', flush=True)
-            with stage('连接 EGO-Planner'):
+            print("Connecting to EGO-Planner before takeoff...", flush=True)
+            with stage("Connect to EGO-Planner"):
                 ego_client.connect()
-        # 启动场景并建立 AirSim 连接。
+        # Open the scene and connect to AirSim.
         if session is None:
             backend.open()
-        # 数据集评测从标注起点开始；自由路线保留场景生成时的当前位置。
+        # Dataset runs start at an annotated pose. Free flight keeps the scene's spawn pose.
         if episode is not None:
             backend.reset(episode.start_pose)
         early_takeoff = (
@@ -617,22 +617,23 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
         )
         if early_takeoff and session is None:
             trajectory.append(list(backend.prepare_navigation()))
-            print("已达到起飞高度，悬停中，正在准备导航", flush=True)
-        # 首帧取图成功后才初始化模型，避免相机不可用时产生模型请求。
-        with stage('采集初始 RGB-D'):
+            print("Takeoff altitude reached. Hovering while preparing navigation.", flush=True)
+        # Capture an image before initializing the model so an unavailable camera costs no requests.
+        with stage("Capture initial RGB-D"):
             obs = backend.observe()
         initial_pose = obs.pose
         if not obs.rgb.any():
-            raise RuntimeError("RGB为纯黑，停止导航；不调用模型")
+            raise RuntimeError("The RGB image is black. Stopping navigation before calling the model.")
         trajectory.append(list(obs.pose.position))
         remaining = instruction
         if early_takeoff:
             takeoff = re.fullmatch(
-                r"(?:请)?(?:先)?起飞(?:并悬停|后悬停|悬停)?(?:[，,。；;]\s*|(?=然后|接着|再)|$)(.*)",
-                remaining.rstrip("。！! "), re.I)
+                r"(?:please\s+)?(?:first[,\s]+)?take\s*off(?:\s+(?:and\s+)?hover)?"
+                r"\s*(?:[,.;!]\s*|(?=(?:and|then|next)\b)|$)(.*)",
+                remaining.rstrip(".! "), re.I)
             if takeoff:
-                remaining = re.sub(r"^(?:然后|接着)?再?\s*", "", takeoff[1]).strip()
-                subgoals.append(Subgoal("起飞悬停", goal_type="takeoff"))
+                remaining = re.sub(r"^(?:and\s+)?(?:(?:then|next)\b[,\s]*)?", "", takeoff[1], flags=re.I).strip()
+                subgoals.append(Subgoal("Take off and hover", goal_type="takeoff"))
                 subgoal_index += 1
                 record_step({"subgoal_index": 0, "execution": {"status": "takeoff_confirmed",
                               "actual_position": list(obs.pose.position)}})
@@ -647,15 +648,15 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 if not remaining and session is None:
                     try:
                         while not remaining:
-                            remaining = input("已悬停，请输入下一条指令（或输入 降落）：").strip()
+                            remaining = input("Hovering. Enter the next instruction or 'land': ").strip()
                     except (EOFError, KeyboardInterrupt):
-                        remaining = "降落"
-                    if remaining in {"降落", "结束", "退出", "!quit"}:
+                        remaining = "land"
+                    if remaining.rstrip(".! ").casefold() in {"land", "end", "exit", "quit", "!quit"}:
                         remaining = ""
                         break
-                    instruction += "；" + remaining
+                    instruction += ". " + remaining
         if remaining and session and int(model_cfg.get("max_requests", 0)) <= 0:
-            raise ModelBudgetExceeded("会话模型请求额度已用完")
+            raise ModelBudgetExceeded("The session has used all available model requests")
         if remaining:
             vlm = OpenAICompatibleVLM(
                 model=model_cfg.get("model"),
@@ -667,27 +668,27 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 vlm, max_subgoals=int(model_cfg.get("max_subgoals", 8)),
                 cache_dir=(PROJECT_ROOT / "cache" / "route_plans") if navigation_cfg.get("cache_routes",False) else None,
             )
-            # 整条路线只拆解一次，随后按顺序处理子目标。
+            # Decompose the route once and handle its subgoals in order.
             visual_goals, route_usage = route_planner.decompose(remaining, allow_motion=True) if early_takeoff and ego_client is not None else route_planner.decompose(remaining)
-            # 单目标实验保留原句的距离序数，避免拆解时丢掉“第二”。
+            # Keep the original ordinal wording for single-target trials.
             if experiment_fields["task_version"] in {"V4", "CityV1"}:
                 for goal in visual_goals:
                     goal.spatial_constraint = remaining
             subgoals.extend(visual_goals)
         if any(goal.hover_duration_s is not None for goal in subgoals):
             if not event_driven or not hasattr(backend, "hold_at_goal"):
-                raise ValueError("定时悬停需要支持位姿反馈的直连仿真后端")
+                raise ValueError("Timed hovering requires a direct simulator backend with pose feedback")
         if interactive:
-            labels = "、".join(goal.label for goal in subgoals)
-            print(f"路线拆成 {len(subgoals)} 个子目标：{labels}", flush=True)
+            labels = ", ".join(goal.label for goal in subgoals)
+            print(f"Route has {len(subgoals)} subgoal(s): {labels}", flush=True)
 
-        # 未启用提前起飞的后端按原流程接管，再刷新空中观测。
+        # Backends without early takeoff take control here and refresh the airborne view.
         if not early_takeoff and hasattr(backend, "prepare_navigation"):
             backend.prepare_navigation()
             obs = backend.observe()
             trajectory.append(list(obs.pose.position))
 
-        # 局部控制帧单独编号；同一粗飞目标只占一个导航轮次。
+        # Count local control frames separately. A coarse leg uses one navigation round.
         step_idx = -1
         while subgoal_index < len(subgoals) and (navigation_round < max_steps or subgoal_index in approach_goals):
             goal = subgoals[subgoal_index]
@@ -700,8 +701,8 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 backend.restore_camera()
                 aimed_subgoal = None
             if step_idx:
-                # 获取下一轮观测；每个已执行短步后都重新看图。
-                with stage(f'采集第 {step_idx} 帧 RGB-D', announce=False):
+                # Refresh observations after each motion.
+                with stage(f"Capture RGB-D frame {step_idx}", announce=False):
                     obs = (backend.observe_depth() if subgoal_index in approach_goals and hasattr(backend, "observe_depth") else backend.observe())
             approach = approach_goals.get(subgoal_index)
             if approach is not None:
@@ -750,8 +751,8 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     if fine_leg:
                         fine_observation_ready.add(subgoal_index)
                         fine_view_attempts[subgoal_index] = 0
-                        why = "已进入5米观察圈" if inside_circle else "近处接近受阻或连续4秒没有明显进展"
-                        feedback = f"{why}，切换为悬停观察，当前水平距离 {tree_range:.1f} 米，请重新定位树顶。"
+                        why = "Entered the 5 m observation radius" if inside_circle else "Approach blocked or no significant progress for 4 s"
+                        feedback = f"{why}. Hovering at a horizontal distance of {tree_range:.1f} m. Locate the treetop again."
                         blocked_streak = 0
                         if interactive:
                             print(feedback, flush=True)
@@ -769,8 +770,8 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 if navigation_round < max_steps:
                     navigation_round += 1
             if not obs.rgb.any():
-                raise RuntimeError("当前RGB为纯黑，停止执行与模型调用")
-            # 把本轮深度点和位置写入在线记忆。
+                raise RuntimeError("The current RGB image is black. Stopping execution and model calls.")
+            # Incorporate new depth points and the current pose into online memory.
             memory.update(obs)
             if subgoal_index >= len(subgoals):
                 route_completed = True
@@ -779,11 +780,11 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
             current_subgoal = subgoals[subgoal_index]
             if current_subgoal.goal_type == "clarify":
                 feedback = current_subgoal.label
-                print(f"需要补充指令：{feedback}", flush=True)
+                print(f"Clarification needed: {feedback}", flush=True)
                 termination = "needs_clarification"
                 break
             if current_subgoal.goal_type == "motion":
-                if current_subgoal.label in {"悬停", "起飞"}:
+                if current_subgoal.label.casefold() in {"hover", "take off"}:
                     backend.stop_tracking()
                     backend.client.hoverAsync(vehicle_name=backend.vehicle_name).get()
                     execution = {"status": "hover_confirmed", "actual_position": list(obs.pose.position)}
@@ -794,20 +795,20 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 subgoal_index += 1
                 goal_manager.invalidate("subgoal_changed")
                 continue
-            # 保存模型实际看到的帧，便于核对目标选择与到达判断。
+            # Save the frame seen by the model for later inspection of selection and arrival decisions.
             from PIL import Image
             frame_path = frames_dir / f"step_{step_idx:03d}.png"
             frame_path.parent.mkdir(parents=True, exist_ok=True)
             if obs.rgb_fresh:
                 Image.fromarray(obs.rgb).save(frame_path)
             if obs.rgb_fresh:
-                progress(f'已保存 RGB 图像 {frame_path.name}', announce=False)
-            # 将 RGB、子目标、历史摘要和反馈交给模型选择图像航点。
+                progress(f"Saved RGB image {frame_path.name}", announce=False)
+            # Provide the image, subgoal, history and feedback to the visual waypoint selector.
             cached_goal = goal_manager.reuse(obs, subgoal_index, step_idx) if event_driven else None
             if approach is not None:
                 cached_goal = approach
                 goal_manager.active = approach
-            # 已获得顶部锚点后，按该目标自己的成功半径执行几何完成判断。
+            # Use the success radius assigned to the localized top anchor.
             if (event_driven and current_subgoal.goal_type == "above_object"
                     and goal_manager.active is not None and goal_manager.active.kind == "visible_top_estimate"
                     and goal_manager.reached(obs, subgoal_index)):
@@ -834,17 +835,17 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                        coarse_waypoints.get(subgoal_index), start=trajectory[0])
                     horizontal = distance(obs.pose.position[:2], target_position[:2])
                     above = anchor[2]-obs.pose.position[2]
-                    prompt = (f"复核导航任务 {current_subgoal.label}。第一张是当前机载图像，第二张是在线俯视图，"
-                              "白框起点，蓝轨迹，黄点目标树，绿点粗飞观察点，红圈当前位置。"
-                              f"到精定位目标的水平距离 {horizontal:.2f} 米，三维误差 {goal_error:.2f} 米，"
-                              f"容许半径 {success_radius:.2f} 米，机体高于估计树顶 {above:.2f} 米。"
-                              '结合图像辨认目标、结合几何判断是否到达悬停位置。返回 {"arrived":true或false,"reason":"依据"}。')
+                    prompt = (f"Review the navigation task '{current_subgoal.label}'. The first image shows the current onboard view. "
+                              "The second is an online overhead map. White box = start, blue line = path, yellow dot = target tree, green dot = coarse waypoint, red circle = vehicle. "
+                              f"Horizontal distance to the refined goal is {horizontal:.2f} m. The 3D error is {goal_error:.2f} m. "
+                              f"The allowed radius is {success_radius:.2f} m. The vehicle is {above:.2f} m above the estimated treetop. "
+                              'Identify the target from the images and use geometry to assess arrival at the hover point. Return JSON with a boolean "arrived" and a string "reason".')
                     review, arrival_usage = vlm.ask_json(prompt, [obs.rgb, map_rgb], purpose="arrival_review")
                     arrival_usage["model_requested"] = True
                     arrival_review = {"bev_path": str(bev_path), "horizontal_error_m": horizontal,
                                       "above_top_m": above, "visual_review": review}
                     if review.get("arrived") is not True:
-                        feedback = "到达复核未通过，重新定位同一目标：" + str(review.get("reason", "未确认"))
+                        feedback = "Arrival unconfirmed. Locate the same target again. Reason: " + str(review.get("reason", "Unconfirmed"))
                         record_step({"navigation_round": navigation_round, "step": step_idx,
                                       "rgb_path": str(frame_path) if obs.rgb_fresh else None, **arrival_review, "vlm_usage": arrival_usage,
                                       "execution": {"status": "arrival_unconfirmed"}})
@@ -853,7 +854,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 hover_ok, hover_info = True, {}
                 if current_subgoal.hover_duration_s is not None:
                     if interactive:
-                        print(f"开始定点悬停 {current_subgoal.hover_duration_s:g} 秒", flush=True)
+                        print(f"Starting a {current_subgoal.hover_duration_s:g} s hover", flush=True)
                     hover_ok, hover_info = backend.hold_at_goal(
                         target_position, success_radius, current_subgoal.hover_duration_s,
                         top_z=goal_manager.active.anchor_position[2],
@@ -874,8 +875,8 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                         "subgoal_reached": hover_ok,
                         "confidence": None,
                         "reason": (
-                            "已完成指定悬停" if hover_ok else "悬停未达到验收要求"
-                        ) if hover_info else ("几何和视觉到达复核通过" if arrival_review else "已进入几何成功半径"),
+                            "Completed the requested hover" if hover_ok else "The hover did not meet the requested conditions"
+                        ) if hover_info else ("Geometric and visual arrival checks passed" if arrival_review else "Entered the geometric success radius"),
                     },
                     "vlm_usage": arrival_usage,
                     **arrival_review,
@@ -894,9 +895,9 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     break
                 subgoal_index += 1
                 goal_manager.invalidate("subgoal_changed")
-                feedback = f"已进入目标{success_radius:.1f}米成功半径。"
+                feedback = f"Entered the {success_radius:.1f} m target radius."
                 if interactive:
-                    print(f"已进入目标 {success_radius:.1f} 米成功半径。", flush=True)
+                    print(f"Entered the {success_radius:.1f} m target radius.", flush=True)
                 if subgoal_index >= len(subgoals):
                     route_completed = True
                     termination = "success_within_goal_radius"
@@ -908,19 +909,19 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 target_range = distance(tree_regions[subgoal_index][:2], obs.pose.position[:2])
                 fine_range = phase_radius
                 summary["target_range_m"] = target_range
-                summary["approach_phase"] = "粗飞行" if target_range > fine_range else "精定位"
+                summary["approach_phase"] = "coarse approach" if target_range > fine_range else "fine localization"
                 if subgoal_index in far_reviewed and subgoal_index not in far_relocalized:
-                    summary["approach_phase"] = "40米重新定位"
+                    summary["approach_phase"] = "40 m relocalization"
                     summary["observation_task"] = (
-                        "当前位于远距离复核点。candidate_tree_ned只是前一视角的临时粗估，"
-                        "请结合当前RGB-D重新定位同一目标并更新位置；不要把旧坐标当作固定真值。"
-                        "左前方等方向只决定首次搜索方位。"
+                        "The drone is at the long-range review point. candidate_tree_ned is a temporary estimate from a previous view. "
+                        "Use current RGB-D to locate the same target again and update its coordinates. Do not treat the old position as ground truth. "
+                        "Directions such as front-left specify only the initial search bearing."
                     )
                 else:
                     summary["observation_task"] = (
-                        "candidate_tree_ned是上一视角的粗略位置参考，不是固定真值；保持指令目标身份，"
-                        "目标在当前图像中可见时用当前RGB-D更新位置。左前方只决定首次搜索方位。"
-                        f"距目标超过{fine_range:g}米时粗飞，进入范围后精定位；能看清物体顶面才给顶部锚点。"
+                        "Use candidate_tree_ned as an approximate location from the previous view. Preserve target identity. "
+                        "Update its position using current RGB-D when visible. Front-left specifies only the initial search bearing. "
+                        f"Use coarse approach beyond {fine_range:g} m, then fine localization. Report a top anchor only if you can see the top."
                     )
             if event_driven:
                 summary["locked_target"] = goal_manager.summary()
@@ -929,11 +930,11 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
             if cached_goal is not None:
                 reused_steps += 1
                 decision = WaypointDecision(.5,.5,0,False,False,cached_goal.label,1,
-                                            "保持已锁定世界目标；本步不调用模型")
+                                            "Tracking the locked world target without a model call")
                 usage = {"model_requested":False,"purpose":"geometric_execution"}
             else:
                 if subgoal_index in coarse_camera_aims:
-                    with stage("悬停调整相机并复核接近方向"):
+                    with stage("Hover, adjust the camera and verify the approach direction"):
                         obs = backend.observe_crown(obs, coarse_camera_aims.pop(subgoal_index))
                     aimed_subgoal = subgoal_index
                     memory.update(obs)
@@ -941,17 +942,17 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 aim_point = coarse_crowns.get(subgoal_index, crown_aim_points.get(subgoal_index))
                 if (elevated_view and current_subgoal.goal_type == "above_object"
                         and subgoal_index in fine_started and hasattr(backend, "observe_crown")):
-                    # 在同一悬停点改变相机俯仰，复核同一目标，不生成侧向飞行命令。
+                    # Adjust camera pitch while hovering and review the same target without lateral flight.
                     aim = list(aim_point or tree_regions[subgoal_index])
                     attempt = fine_view_attempts.get(subgoal_index, 0)
                     if subgoal_index in pending_camera_aim:
-                        # 用上一帧树冠像素的三维位置对准相机，不移动机体。
+                        # Aim the camera at the previous 3D crown estimate while holding the vehicle in place.
                         aim = pending_camera_aim.pop(subgoal_index)
                         recentered_subgoals.add(subgoal_index)
                     else:
                         aim[2] += (0., -2., 2.)[attempt % 3]
                     fine_view_attempts[subgoal_index] = attempt + 1
-                    with stage('调整相机并采集精定位 RGB-D'):
+                    with stage("Aim the camera and capture RGB-D for fine localization"):
                         obs = backend.observe_crown(obs, aim)
                     memory.update(obs)
                     Image.fromarray(obs.rgb).save(frame_path)
@@ -968,19 +969,19 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     if directed and subgoal_index not in oriented_subgoals:
                         bearing = angle if angle is not None else offsets[direction]
                         desired = bearing if current_subgoal.heading_reference == "north" else reference + bearing
-                        print(f"搜索方位：{bearing:+.1f}°，参考系 {current_subgoal.heading_reference}，目标航向 {desired % 360:.1f}°", flush=True)
+                        print(f"Search bearing {bearing:+.1f} degrees, reference {current_subgoal.heading_reference}, target heading {desired % 360:.1f} degrees", flush=True)
                         if abs((desired - heading + 180) % 360 - 180) > 2:
                             obs = observe_heading(desired)
                             memory.update(obs)
                         oriented_subgoals.add(subgoal_index)
                     if directed:
-                        summary["direction_context"] = "已按指令方位完成转向。起飞时的右侧等方位已用于搜索，勿在新图中再次按同一方位挑选另一物体。"
+                        summary["direction_context"] = "The vehicle has turned to the requested bearing. Directions refer to the takeoff heading. Do not apply them again in the new image to pick another object."
                     Image.fromarray(obs.rgb).save(frame_path)
                     views = {"current": obs}
 
                 fine_bev = None
                 if subgoal_index in fine_started:
-                    summary["approach_phase"] = "精定位"
+                    summary["approach_phase"] = "fine localization"
                     summary["initial_target_view_pose_ned"] = initial_views.get(subgoal_index)
                     summary["current_view_pose_ned"] = obs.pose.as_dict()
                     fine_bev = save_bev(frame_path.with_stem(frame_path.stem + "_fine_input_bev"),
@@ -994,7 +995,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     summary["compare_instances"] = True
                     if subgoal_index in tree_regions:
                         summary["observation_task"] = (
-                            "重新列出当前可见的同类候选，允许更正首次选择。方位相对起飞时机头。"
+                            "List all currently visible candidates of the same class. You may correct the initial selection. Use the takeoff heading as the bearing reference."
                         )
 
                 def decide_view(views):
@@ -1007,7 +1008,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                         **({"search_views": views} if views else {}),
                     )
 
-                with stage("获取并校验视觉决策", announce=False):
+                with stage("Get and validate a visual decision", announce=False):
                     decision, usage = decide_view(views)
                 blind_zone = (method == "D+" and current_subgoal.goal_type == "near_object"
                               and subgoal_index in tree_regions and in_near_blind_zone(
@@ -1015,12 +1016,12 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 blind_lock = blind_zone and hint_supported.get(subgoal_index, False)
                 if scan_enabled and usage["matched_view"] == "none" and subgoal_index not in fine_started and not blind_lock:
                     if directed:
-                        print("指定方向没有找到符合指令的目标，本轮搜索结束。", flush=True)
+                        print("No matching target in the requested direction. Search ended.", flush=True)
                         termination = "target_not_visible_in_requested_direction"
                         break
                     if vlm.attempts >= vlm.max_requests:
-                        raise ModelBudgetExceeded("剩余请求不足以识别环视图像")
-                    print("前方没有匹配目标，正在原地观察右、后、左三个方向。", flush=True)
+                        raise ModelBudgetExceeded("Insufficient requests left for a panoramic search")
+                    print("No matching target ahead. Looking right, behind and left while hovering.", flush=True)
                     front = backend.heading(obs.pose)
                     views = {}
                     for name in ("right", "back", "left"):
@@ -1032,20 +1033,20 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     selected = usage["matched_view"]
                     if selected == "none":
                         observe_heading(front)
-                        print("环视仍未找到符合指令的目标，结束本次任务。", flush=True)
+                        print("No matching target in the panoramic search. Ending this task.", flush=True)
                         termination = "target_not_visible_after_scan"
                         break
-                    # 目标定位使用模型所选的原始 RGB-D；飞行前再用回转后的实时深度复核。
+                    # Project the selected RGB-D frame, then recheck current depth after turning back.
                     obs = views[selected]
                     fresh_obs = observe_heading(front + offsets[selected])
                     memory.update(fresh_obs)
-                    Image.fromarray(obs.rgb).save(frame_path)  # 环视选中的是另一张图
+                    Image.fromarray(obs.rgb).save(frame_path)  # The panorama search chose a different image.
                 usage["model_requested"] = True
-            progress("已取得航点建议，准备几何定位", announce=False)
+            progress("Waypoint proposed. Starting geometric localization.", announce=False)
             if interactive:
                 print(
-                    f"导航第 {navigation_round}/{max_steps} 轮；当前目标：{current_subgoal.label}；"
-                    f"{'代码执行' if cached_goal is not None else '模型建议'}（置信度排序分={decision.confidence:.2f}）：{decision.reason}",
+                    f"Navigation round {navigation_round}/{max_steps}. Goal: {current_subgoal.label}. "
+                    f"{'Controller' if cached_goal is not None else 'Model'} (confidence score {decision.confidence:.2f}): {decision.reason}",
                     flush=True,
                 )
 
@@ -1079,13 +1080,13 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     if diagnostic is not None:
                         step_row["decision"]["crown_diagnostic"] = diagnostic
                 except Exception as diagnostic_error:
-                    # 诊断文件失败不能改变飞行决策；把原因留在运行记录里。
+                    # Diagnostic failures are logged without changing flight decisions.
                     step_row["decision"]["crown_diagnostic_error"] = (
                         f"{type(diagnostic_error).__name__}: {diagnostic_error}"
                     )
 
-            # 置信度不做绝对门槛；普通视觉子目标按模型明确的完成信号推进。
-            # above_object 仍必须通过三维几何成功半径判据。
+            # Confidence ranks candidates. Ordinary visual goals advance on explicit confirmation.
+            # An above_object goal also requires geometric confirmation in 3D.
             nearby = ego_only and current_subgoal.goal_type == "near_object"
             local_foreground = method == "D+" and subgoal_index in tree_regions
             near_candidate = (coarse_tree(obs, decision, memory.horizontal_fov_deg, target_depth_limit, nearby=True,
@@ -1160,9 +1161,9 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                             ranked = prioritize_memory(ranked, previous, tolerance)
                             review["selected_ned"] = ranked[0]["ned"]
                             review["memory_matched"] = ranked[0]["memory_offset_m"] <= tolerance
-                            basis = "匹配历史位置" if review["memory_matched"] else "无历史匹配，按指令排序"
+                            basis = "Matched the stored position" if review["memory_matched"] else "No memory match. Ranked by instruction."
                         review["shift_xy_m"] = 0.0 if held else ranked[0]["memory_offset_m"]
-                        print(f"方法 {method} 复核：{basis}，位置偏差 {review['shift_xy_m']:.2f} 米", flush=True)
+                        print(f"Method {method} review: {basis}. Position change: {review['shift_xy_m']:.2f} m", flush=True)
                         reviewed_instances.add(subgoal_index)
                         fine_started.discard(subgoal_index)
                     audit["ranked"] = ranked
@@ -1180,7 +1181,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     audit["gate_info"] = held
                     near_candidate = np.asarray(previous)
                 if held:
-                    # 旧点没有出现在本帧，不把远候选框写成新证据。到达仍由实时机体位置判断。
+                    # The previous point is out of view. Check arrival against the current pose without adding distant detections as evidence.
                     audit["retained_ned"] = previous
                     audit["rejected_ned"] = held["top_before_gate_ned"]
                 elif near_candidate is not None:
@@ -1201,7 +1202,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
             nearby_reached = False
             flight_position = obs.pose.position
             if near_candidate is not None:
-                # 目标投影使用拍照时的相机，判断到达则用模型返回时的机体位置。
+                # Project with the capture pose and test arrival with the pose at model response time.
                 if hasattr(backend, "_pose_state"):
                     flight_position = backend._pose_state().position
                     step_row["arrival_check_ned"] = list(flight_position)
@@ -1211,7 +1212,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                   and distance(near_candidate[:2], flight_position[:2])
                                   <= phase_radius)
             if nearby_reached and review_instances and subgoal_index not in reviewed_instances:
-                # 首帧就在验收范围内时，下一轮用新 RGB-D 复核后再确认。
+                # Recheck with fresh RGB-D if the first frame is already within the goal radius.
                 step_row["execution"] = {"status": "awaiting_instance_review"}
                 record_step(step_row)
                 goal_manager.invalidate("awaiting_instance_review")
@@ -1230,16 +1231,16 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 subgoal_index += 1
                 goal_manager.invalidate("subgoal_changed")
                 blocked_streak = 0
-                feedback = f"已在当前观测位置确认子目标，下一个子目标序号为 {subgoal_index}。"
+                feedback = f"Subgoal confirmed at the current observation point. Next subgoal index: {subgoal_index}."
                 record_step(step_row)
                 if interactive:
-                    print(f"已确认子目标：{current_subgoal.label}", flush=True)
+                    print(f"Confirmed subgoal: {current_subgoal.label}", flush=True)
                 if subgoal_index >= len(subgoals):
                     route_completed = True
                     termination = "all_subgoals_confirmed"
                     break
                 continue
-            # 用局部深度约束模型提出的航点。
+            # Constrain the proposed waypoint using local depth.
             coarse_single_flight = False
             stream_tracking = False
             if event_driven:
@@ -1247,13 +1248,13 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 target_words = f"{instruction} {current_subgoal.label}"
                 tree_top_task = (
                     current_subgoal.goal_type == "above_object"
-                    and any(word in target_words for word in ("树", "乔木", "树冠"))
+                    and re.search(r"\b(?:trees?|treetops?|pine|conifer|canop(?:y|ies)|crowns?)\b", target_words, re.I) is not None
                 )
                 tree_phase = None
                 tree_range = None
                 locked = cached_goal
-                # 若旧的短方位点仍在跟踪、但记忆中已有远处树的粗坐标，
-                # 丢弃短点，重新按粗飞距离档生成固定世界航点。
+                # If memory now contains a distant tree estimate, replace a short bearing step
+                # with a fixed world waypoint for the appropriate approach range.
                 if (locked is not None and locked.kind == "bearing_approach"
                         and current_subgoal.goal_type == "above_object"
                         and subgoal_index in tree_regions):
@@ -1275,13 +1276,13 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                             subgoal_index in far_reviewed
                             and subgoal_index not in far_relocalized
                         )
-                        # 首次位置只用于远距离接近；到40米复核时用新RGB-D更新同一目标的位置。
+                        # Use the initial estimate only until fresh RGB-D is available at the 40 m review point.
                         if region is None and candidate is not None:
                             region = candidate.tolist()
                             tree_regions[subgoal_index] = region
                             initial_views[subgoal_index] = obs.pose.as_dict()
                             if interactive:
-                                print(f"已根据 RGB-D 锁定目标的世界坐标（北、东、下）{region}", flush=True)
+                                print(f"Locked the RGB-D target in world coordinates (north, east, down): {region}", flush=True)
                         if far_relocalizing:
                             coarse_crowns.pop(subgoal_index, None)
                             crown_aim_points.pop(subgoal_index, None)
@@ -1292,7 +1293,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 goal_manager.identity_anchors.pop(subgoal_index, None)
                                 step_row["far_relocalized_tree_ned"] = region
                                 candidate_matches = True
-                                progress(f"40米复核已用当前RGB-D更新目标粗坐标：{region}")
+                                progress(f"Updated the coarse target with current RGB-D during the 40 m review: {region}")
                             else:
                                 candidate_matches = False
                         else:
@@ -1316,31 +1317,31 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 if subgoal_index not in coarse_crowns or subgoal_index in fine_started:
                                     coarse_crowns[subgoal_index] = current_crown
                                     if interactive:
-                                        print(f"记录树顶粗估：相对机体高 {obs.pose.position[2]-crown[2]:.1f} 米", flush=True)
+                                        print(f"Estimated treetop height relative to the vehicle: {obs.pose.position[2]-crown[2]:.1f} m", flush=True)
                         fixed_candidate = region if region is not None else candidate
                         if fixed_candidate is not None:
                             tree_range = distance(fixed_candidate[:2], flight_position[:2])
                             fine_range = phase_radius
                             coarse_phase = tree_range > fine_range and (nearby or subgoal_index not in fine_started)
-                            tree_phase = "粗飞行（EGO跟踪临时航点）" if coarse_phase else "精定位"
+                            tree_phase = "coarse approach (EGO temporary waypoint)" if coarse_phase else "fine localization"
                             if not coarse_phase and tree_range <= fine_range:
                                 navigation_radius_hits.add(subgoal_index)
                             if not nearby and not coarse_phase:
                                 locked = goal_manager.acquire(
                                     obs, decision, current_subgoal, subgoal_index, step_idx, reference_xy=identity_reference
                                 )
-                                verdict = "顶部航点已接受" if locked else goal_manager.last_reason
+                                verdict = "Top waypoint accepted" if locked else goal_manager.last_reason
                                 step_row["top_localization"] = verdict
                                 progress(verdict)
                             if locked is not None and locked.kind == "visible_top_estimate":
                                 wording = instruction if len(subgoals) == 1 else current_subgoal.label
-                                if any(term in wording for term in ("正上方", "树顶", "车顶", "伞顶", "顶端")) or current_subgoal.hover_duration_s is not None:
+                                if re.search(r"\b(?:(?:directly|right|straight)\s+(?:above|over)|overhead|tree\s*top|roof(?:top)?|top)\b", wording, re.I) or current_subgoal.hover_duration_s is not None:
                                     locked.success_radius_m = min(locked.success_radius_m, float(navigation_cfg.get("overhead_stop_tolerance_m", 1.0)))
                             if ego_only and locked is not None and locked.kind == "visible_top_estimate":
                                 approach_goals[subgoal_index] = locked
-                                tree_phase = "顶部定位通过，直接跟踪最终目标"
-                            # 有粗定位树坐标且仍在粗飞阶段时，深度不可靠就直接走粗航点；
-                            # 不要退化成五米方位点，否则会绕过 10/40 米分档。
+                                tree_phase = "Top localized. Track the final goal directly."
+                            # If depth is uncertain during the coarse leg, use the stored coarse waypoint.
+                            # A five-meter bearing step would bypass the 10 m and 40 m stages.
                             if (locked is None and elevated_view and level_approach and not nearby
                                     and not coarse_phase):
                                 view = candidate_approach(obs, decision.grounding or {}, memory.horizontal_fov_deg,
@@ -1351,8 +1352,8 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                     approach_goals[subgoal_index] = locked
                                     goal_manager.active = locked
                                     step_row["candidate_approach_ned"] = list(view)
-                                    tree_phase = "按当前最可信候选短程接近后复核"
-                                    progress(f"{tree_phase}，高度变化 {obs.pose.position[2]-view[2]:+.1f} 米")
+                                    tree_phase = "Approach the best candidate briefly, then review"
+                                    progress(f"{tree_phase}. Altitude change: {obs.pose.position[2]-view[2]:+.1f} m")
                             if locked is None:
                                 standoff = float(navigation_cfg.get(
                                     "tree_coarse_standoff_m" if coarse_phase else "tree_fine_standoff_m",
@@ -1360,7 +1361,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 ))
                                 coarse_over_limit = False
                                 crown = coarse_crowns.get(subgoal_index)
-                                # 记忆中的树提供接近方向，最终树顶仍需近距 RGB-D 确认。
+                                # Memory supplies the approach bearing. Confirm the treetop using nearby RGB-D.
                                 here = obs.pose.position
                                 memory_target = current_crown if current_crown is not None else crown
                                 if memory_target is None:
@@ -1372,11 +1373,11 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 remaining = math.hypot(delta_n, delta_e)
                                 memory_step = False
                                 if coarse_phase and ego_client is not None:
-                                    # 为本段观察圈生成一个三维航点，由 EGO 连续跟踪。
+                                    # Give EGO one 3D waypoint for the observation radius and track it continuously.
                                     start = flight_position
                                     radius = (far_range if tree_range > far_range and subgoal_index not in far_reviewed
                                               else fine_range)
-                                    # 表面点比物体中心更近。用原有的 1m 余量控制停机，验收仍用指令半径。
+                                    # Surface points are closer than the object center. The 1 m stopping margin leaves the requested acceptance radius unchanged.
                                     final_approach = nearby and radius == fine_range
                                     stop_radius = (radius - min(1., radius/2)
                                                    if final_approach and near_approach_enabled else radius)
@@ -1404,14 +1405,14 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                             cfg.get("safety", {}))
                                         step_row["near_approach"] = dict(
                                             detail, stop_radius_m=stop_radius, requested_radius_m=radius)
-                                    tree_phase = f"定位待复核，接近到 {radius:g} 米"
+                                    tree_phase = f"Localization pending. Approach to {radius:g} m"
                                     if (not (ego_client is not None
                                              and planner_cfg.get("continuous_coarse_tracking", False))
                                             and elevated_view and level_approach
                                             and not nearby and current_subgoal.clearance_m is None):
-                                        # 没有 EGO 时才用单帧 RGB-D 把不可见整段拆成短段；
-                                        # EGO 模式应接收固定的 40/10 米阶段终点，并连续局部规划，
-                                        # 否则这里会把每个阶段再次切成约 5 米的小航点。
+                                        # Without EGO, check short segments against a single depth frame.
+                                        # EGO tracks the fixed 40 m or 10 m endpoint continuously.
+                                        # Splitting each stage into short segments would interrupt this tracking.
                                         corridor = local_planner.plan_to_world(obs, obs.pose, view, max_step_m=math.inf,
                                                                               near_camera_prefix_m=0.6)
                                         step_row["level_corridor"] = corridor.reason
@@ -1431,17 +1432,17 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                                     if segment.accepted:
                                                         view = segment.target.position
                                                         climbing_reviews.add(subgoal_index)
-                                                        tree_phase = "短程平飞后复核" if slope == 0 else ("斜前下方接近后复核" if slope < 0 else "斜前上方接近后复核")
+                                                        tree_phase = "Review after a short level flight" if slope == 0 else ("Review after descending forward" if slope < 0 else "Review after climbing forward")
                                                         break
                                                 if view is not None:
                                                     break
                                             if view is None:
                                                 review_radius.pop(subgoal_index, None)
-                                                feedback = "当前视角无法确认平飞、斜下或斜上走廊，悬停复核"
+                                                feedback = "No confirmed level, descending or climbing corridor in this view. Hover and review."
                                                 previous = last_corridor_review.get(subgoal_index)
                                                 if previous is not None and distance(previous, start) < 1.0:
                                                     termination = "no_observed_approach_after_review"
-                                                    feedback = "换视角后仍无可确认的短段，结束本条指令：" + corridor.reason
+                                                    feedback = "No clear segment after changing the view. Ending this command. " + corridor.reason
                                                     step_row["execution"] = {"status": termination, "reason": feedback}
                                                     record_step(step_row)
                                                     progress(feedback)
@@ -1461,7 +1462,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                                and decision.grounding["bbox_norm"][1] <= .02
                                                and hasattr(backend, "observe_crown"))):
                                     fine_started.add(subgoal_index)
-                                    # 航点略放到圈内，实测水平距离进入5米就切换观察。
+                                    # Put the waypoint just inside the circle. Switch to observation within 5 m horizontally.
                                     stride = remaining - 4.0
                                     top = current_crown or coarse_crowns.get(subgoal_index) or crown_aim_points.get(subgoal_index)
                                     clearance = current_subgoal.clearance_m
@@ -1474,14 +1475,14 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                     view = (here[0] + stride * delta_n / remaining,
                                             here[1] + stride * delta_e / remaining, target_z)
                                     memory_step = True
-                                    tree_phase = "精定位（向三维观察航点接近）"
+                                    tree_phase = "Fine localization while approaching the 3D observation waypoint"
                                     step_row["memory_approach"] = {
                                         "target_ned": list(memory_target), "waypoint_ned": list(view),
                                         "horizontal_before_m": remaining,
                                     }
                                 elif elevated_view:
                                     fine_started.add(subgoal_index)
-                                    feedback = "悬停换相机视角复核树顶；" + goal_manager.last_reason
+                                    feedback = "Adjust the camera while hovering to review the treetop. " + goal_manager.last_reason
                                     step_row["execution"] = {"status": "stationary_crown_review", "reason": feedback}
                                     if (current_crown is not None and decision.grounding["bbox_norm"][1] <= .02
                                             and subgoal_index not in recentered_subgoals
@@ -1495,14 +1496,14 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                         break
                                     continue
                                 elif coarse_phase:
-                                    # 按40米/10米阶段生成一次临时粗飞航点，由EGO连续跟踪与避障。
+                                    # Set one temporary waypoint for each stage at 40 m and 10 m. EGO handles tracking and avoidance.
                                     coarse_single_flight = True
                                     coarse_limit = float(navigation_cfg.get("tree_coarse_max_flight_m", 80.0))
                                     coarse_distance = max(0.0, tree_range - standoff)
                                     if subgoal_index in coarse_sent:
                                         view = None
                                         coarse_over_limit = True
-                                        goal_manager.last_reason = "该目标已执行过一次粗飞，当前位置仍在精飞范围外"
+                                        goal_manager.last_reason = "The coarse approach finished outside the fine localization range"
                                     elif coarse_distance <= coarse_limit:
                                         view = observation_point(
                                             memory, obs, fixed_candidate, local_planner,
@@ -1513,10 +1514,10 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                         view = None
                                         coarse_over_limit = True
                                         goal_manager.last_reason = (
-                                            f"单次粗飞距离{coarse_distance:.1f}米超过上限{coarse_limit:.1f}米"
+                                            f"Coarse flight distance {coarse_distance:.1f} m exceeds the limit of {coarse_limit:.1f} m"
                                         )
                                 elif ego_only:
-                                    # 只提出观察位置，交给 EGO 决定接近或侧移的路径。
+                                    # EGO chooses the approach path to the requested observation point.
                                     start = obs.pose.position
                                     dx = fixed_candidate[0] - start[0]
                                     dy = fixed_candidate[1] - start[1]
@@ -1524,7 +1525,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                         fraction = (tree_range - standoff) / tree_range
                                         view = (start[0]+fraction*dx, start[1]+fraction*dy, start[2])
                                     elif tree_range > 0.25:
-                                        goal_manager.last_reason = "需要在当前位置复核目标"
+                                        goal_manager.last_reason = "Review the target from the current position"
                                         view = None
                                     else:
                                         view = None
@@ -1544,28 +1545,28 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                         coarse_waypoints[subgoal_index] = view
                                         approach_goals[subgoal_index] = locked
                                         if interactive:
-                                            print(f"锁定粗飞三维航点（北、东、下，米）：{view}", flush=True)
+                                            print(f"Locked coarse 3D waypoint (north, east, down in m): {view}", flush=True)
                                     elif memory_step:
                                         progress_range, progress_time = tree_range, time.monotonic()
                                         approach_goals[subgoal_index] = locked
                                         if interactive:
-                                            print(f"锁定精飞观察航点 {view}，计划水平接近 {stride:.1f} 米、爬升 {here[2]-target_z:.1f} 米", flush=True)
+                                            print(f"Locked fine observation waypoint {view}. Horizontal approach {stride:.1f} m, climb {here[2]-target_z:.1f} m", flush=True)
                                     goal_manager.active = locked
                                     goal_manager.last_reason = (
-                                        f"临时粗飞目标{tree_phase}：距树约{tree_range:.1f}米，"
-                                        f"朝{standoff:.0f}米观察圈飞行"
+                                        f"Temporary waypoint for {tree_phase}. Tree distance {tree_range:.1f} m. "
+                                        f"Approaching the {standoff:.0f} m observation radius"
                                     )
                                 elif coarse_over_limit:
                                     pass
                                 elif coarse_phase:
-                                    goal_manager.last_reason = "单次粗飞直达观察圈未通过整段深度检查"
+                                    goal_manager.last_reason = "The direct path to the observation circle failed the depth check"
                                 elif candidate_matches:
-                                    # 有目标深度但观察点不可用时，稍后再试精确顶部锚点/视觉安全短步。
-                                    goal_manager.last_reason = "固定树目标附近暂未找到通过深度检查的观察点"
+                                    # Retry a precise top anchor or a visible short step if no observation waypoint is available.
+                                    goal_manager.last_reason = "No observation point near the locked tree passed the depth check"
                                 else:
-                                    goal_manager.last_reason = "暂时看不清固定树目标，保留原目标等待新观测"
+                                    goal_manager.last_reason = "The locked tree is hard to see. Keep it for the next observation."
                         elif ego_only and (decision.grounding or {}).get("target_visible") is True:
-                            # 没有可用的物体距离时，只沿目标视线短程接近，不把临时点写成物体位置。
+                            # Without reliable range, move briefly along the bearing and keep that waypoint separate from the object.
                             view = candidate_approach(obs, decision.grounding, memory.horizontal_fov_deg,
                                                       local_planner, float(cfg.get("safety", {}).get("max_step_m", 5)))
                             if view is not None:
@@ -1573,7 +1574,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                                     step_idx, time.monotonic(), obs.pose.position)
                                 approach_goals[subgoal_index] = locked
                                 goal_manager.active = locked
-                                tree_phase = "仅有方位，短程接近后复核"
+                                tree_phase = "Bearing only. Review after a short approach."
                     else:
                         locked = goal_manager.acquire(
                             obs, decision, current_subgoal, subgoal_index, step_idx
@@ -1586,24 +1587,24 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     step_row["bev_path"] = str(bev_path)
                     if tree_range is None and subgoal_index in tree_regions:
                         tree_range = distance(tree_regions[subgoal_index][:2], obs.pose.position[:2])
-                        tree_phase = (f"粗飞至 {review_radius[subgoal_index]:g} 米复核"
-                                      if subgoal_index in review_radius else "跟踪目标")
+                        tree_phase = (f"Approaching the {review_radius[subgoal_index]:g} m review radius"
+                                      if subgoal_index in review_radius else "Tracking the target")
                     if locked is not None and locked.kind == "visible_top_estimate":
-                        tree_phase = "树顶三维点已锁定，EGO 跟踪最终目标"
+                        tree_phase = "Locked the 3D treetop position. EGO is tracking the final goal."
                     elif (locked is not None and locked.kind == "ego_approach"
                           and subgoal_index in review_radius):
-                        tree_phase = f"粗飞至 {review_radius[subgoal_index]:g} 米复核"
+                        tree_phase = f"Approaching the {review_radius[subgoal_index]:g} m review radius"
                         if nearby and review_radius[subgoal_index] < phase_radius:
-                            tree_phase = (f"接近目标，要求 {phase_radius:g} 米内，"
-                                          f"停稳参考距离 {review_radius[subgoal_index]:g} 米")
+                            tree_phase = (f"Approaching the {phase_radius:g} m target radius. "
+                                          f"Stopping reference: {review_radius[subgoal_index]:g} m")
                     elif locked is not None and locked.kind == "bearing_approach":
-                        tree_phase = "仅按方位短程接近，尚无可靠树顶三维点"
+                        tree_phase = "Short approach along the bearing. No reliable 3D treetop position yet."
                     elif (tree_range is not None
                           and tree_range <= phase_radius):
-                        tree_phase = "近距精定位"
+                        tree_phase = "Close-range localization"
                     elif tree_range is not None and tree_range > phase_radius:
-                        tree_phase = "粗飞阶段，跟踪临时航点"
-                    step_row["tree_phase"] = tree_phase or "未定位"
+                        tree_phase = "Coarse approach to a temporary waypoint"
+                    step_row["tree_phase"] = tree_phase or "Not localized"
                     step_row["tree_target_range_m"] = tree_range
                 target_state = goal_manager.summary()
                 if tree_task and subgoal_index in tree_regions:
@@ -1614,19 +1615,19 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 step_row["target_state"] = target_state
                 if interactive and tree_task and tree_range is not None:
                     if locked and locked.kind == "visible_top_estimate":
-                        mode = "EGO 跟踪已定位树顶"
+                        mode = "EGO tracking the localized treetop"
                     elif locked and locked.kind == "ego_approach":
-                        mode = ("EGO 连续跟踪粗飞航点" if planner_cfg.get("continuous_coarse_tracking", False)
-                                else "EGO 分段跟踪粗飞航点")
+                        mode = ("EGO continuously tracking the coarse waypoint" if planner_cfg.get("continuous_coarse_tracking", False)
+                                else "EGO tracking the coarse waypoint in segments")
                     elif locked and locked.kind == "bearing_approach":
-                        mode = "EGO 跟踪方位短程点"
+                        mode = "EGO tracking a short bearing step"
                     elif coarse_single_flight:
-                        mode = "一次直达观察圈"
+                        mode = "Direct approach to the observation circle"
                     elif tree_range <= phase_radius:
-                        mode = "近距精定位"
+                        mode = "Close-range localization"
                     else:
-                        mode = "粗飞目标待生成"
-                    print(f"{tree_phase}，估计水平距离 {tree_range:.1f} 米，{mode}", flush=True)
+                        mode = "Waiting for a coarse waypoint"
+                    print(f"{tree_phase} | Estimated horizontal distance {tree_range:.1f} m | {mode}", flush=True)
                 stream_tracking = bool(
                     locked and locked.kind in {"ego_approach", "fine_memory_approach", "visible_top_estimate", "bearing_approach"}
                     and planner_cfg.get("continuous_coarse_tracking", False)
@@ -1638,14 +1639,14 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 ego_record = None
                 if locked:
                     if locked.kind == "coarse_direct":
-                        # 远距粗飞只执行一个直线世界航点；EGO细程规划从20米内开始。
+                        # Check one direct coarse leg. EGO handles fine planning during the approach.
                         coarse_distance = distance(obs.pose.position, locked.position)
                         motion = local_planner.plan_to_world(
                             obs, obs.pose, locked.position, max_step_m=coarse_distance
                         )
                         ego_record = {
                             "status": "skipped_for_single_coarse_flight",
-                            "reason": "整段由当前RGB-D深度走廊复核；EGO用于20米内精飞",
+                            "reason": "Current RGB-D covers the full coarse corridor. EGO handles the fine approach.",
                         }
                     elif ego_client is not None:
                         try:
@@ -1658,12 +1659,12 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                     "velocity_ned": backend.tracking_velocity(),
                                 }
                             if stream_tracking and not cached_goal:
-                                # 首次视觉决策可能耗时数秒，规划前刷新实测位姿和深度。
-                                with stage("规划前刷新位姿与 RGB-D"):
+                                # A visual decision can take seconds. Refresh pose and depth before planning.
+                                with stage("Refresh pose and RGB-D before planning"):
                                     obs = backend.observe()
                             ego_destination = locked.position
                             stop_stack_watch()
-                            with stage(f'等待 EGO 返回轨迹（第 {step_idx} 帧）', announce=not cached_goal):
+                            with stage(f"Wait for EGO trajectory (frame {step_idx})", announce=not cached_goal):
                                 ego_plan = ego_client.plan(
                                     obs, ego_destination, memory.horizontal_fov_deg,
                                     pointcloud_stride=int(cfg.get("map", {}).get("pointcloud_stride", 8)),
@@ -1678,15 +1679,15 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 motion = SafeMotion(
                                     valid, ego_target if valid else None,
                                     [ego_target.position] if valid else [], None,
-                                    "执行 EGO 轨迹设定点" if valid else "EGO 返回非有限坐标",
+                                    "Following the EGO trajectory setpoint" if valid else "EGO returned non-finite coordinates",
                                 )
                             elif stream_tracking:
-                                # 检查当前轨迹设定点所在走廊，速度命令仅覆盖一个短控制周期。
+                                # Check the current trajectory corridor for one velocity control cycle.
                                 motion = local_planner.plan_to_world(
                                     obs, obs.pose, ego_target.position,
                                     max_step_m=float("inf"), min_step_m=0.05, near_camera_prefix_m=0.4,
                                 )
-                                if not motion.accepted and "需要新视角" in motion.reason:
+                                if not motion.accepted and "new view required" in motion.reason:
                                     here = obs.pose.position
                                     north, east = ego_target.position[0] - here[0], ego_target.position[1] - here[1]
                                     if math.hypot(north, east) >= 0.3:
@@ -1696,8 +1697,8 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                             backend.stop_tracking()
                                             obs = observe_heading(heading)
                                             memory.update(obs)
-                                            # 转向后下一轮提交新位姿，由 EGO 刷新设定点。
-                                            motion = SafeMotion(False, None, [], 0, "已转向，等待新视角下的轨迹设定点")
+                                            # Submit the updated pose on the next iteration for a fresh EGO setpoint.
+                                            motion = SafeMotion(False, None, [], 0, "Turn complete. Waiting for a setpoint from the new view.")
                             else:
                                 motion = local_planner.plan_to_world(obs, obs.pose, ego_target.position)
                             ego_record = {
@@ -1711,7 +1712,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                             if motion.accepted and not ego_only:
                                 motion = SafeMotion(
                                     True, motion.target, motion.trajectory, motion.clearance_m,
-                                    f"EGO-Planner轨迹航点经本地深度复核通过；{motion.reason}",
+                                    f"EGO-Planner waypoint depth check passed. {motion.reason}",
                                     motion.pixel_uv,
                                 )
                         except EGOTrackingPending as exc:
@@ -1723,7 +1724,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                             step_row["execution"] = {"status": "waiting_for_ego", "wait_s": waited}
                             record_step(step_row)
                             if interactive:
-                                print(f"悬停等待 EGO 轨迹，已等待 {waited:.1f} 秒", flush=True)
+                                print(f"Hovering while waiting for an EGO trajectory ({waited:.1f} s)", flush=True)
                             if waited >= float(planner_cfg.get("tracking_wait_timeout_s", 12)):
                                 termination = "ego_tracking_wait_timeout"
                                 break
@@ -1733,7 +1734,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                             tracking_wait_start = None
                             ego_record = {"status": "rejected", "reason": str(exc)}
                             motion = SafeMotion(False, None, [], 0.0,
-                                                f"EGO-Planner 未生成可执行局部航点：{exc}")
+                                                f"EGO-Planner could not produce a usable local waypoint: {exc}")
                             open_view = isinstance(exc, EGONoLocalCloud) and locked.kind in {
                                 "ego_approach", "observation_point"
                             }
@@ -1742,7 +1743,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 and "fresh feasible trajectory waypoint before timeout" in str(exc)
                             )
                             if not ego_only and (open_view or observation_timeout):
-                                # 只在当前帧能验证整条短走廊时使用原观察点方向。
+                                # Use the original bearing only if this frame confirms the full short corridor.
                                 fallback = local_planner.plan_to_world(
                                     obs, obs.pose, locked.position,
                                     max_step_m=1.0 if open_view else None,
@@ -1752,15 +1753,15 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                                 if fallback.accepted:
                                     motion = SafeMotion(
                                         True, fallback.target, fallback.trajectory, fallback.clearance_m,
-                                        "EGO 暂无航点，朝固定观察点的短步通过当前深度复核",
+                                        "Waiting for EGO. A short step toward the observation point passed the depth check.",
                                         fallback.pixel_uv,
                                     )
                     else:
                         motion = local_planner.plan_to_world(obs,obs.pose,locked.position)
-                    # 最终树顶点在当前画面外时，尝试朝模型定位的可见树冠锚点接近；仍须通过同一深度安全检查。
+                    # If the treetop is off-screen, try the visible crown anchor under the same depth checks.
                     if (ego_client is None and not motion.accepted and locked.kind == "visible_top_estimate"
                             and locked.anchor_position is not None
-                            and "需要新视角" in motion.reason):
+                            and "new view required" in motion.reason):
                         anchor_motion = local_planner.plan_to_world(
                             obs, obs.pose, locked.anchor_position
                         )
@@ -1770,30 +1771,30 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                         else:
                             motion = SafeMotion(
                                 False, None, [], anchor_motion.clearance_m,
-                                f"树顶目标和可见树冠锚点都无法安全接近：{anchor_motion.reason}",
+                                f"No safe approach to the treetop or visible crown anchor: {anchor_motion.reason}",
                                 anchor_motion.pixel_uv,
                             )
                 else:
                     ego_record = None
-                    # 目标已被看见但三维锚点暂时未锁定时，尝试模型指出的短视觉航点；
-                    # 每一步仍经过本地深度安全检查，失败时不会强行移动。
+                    # Try a short visual waypoint when the visible object lacks a locked 3D anchor.
+                    # Require the same local depth check at each step.
                     visible_target = bool(
                         current_subgoal.goal_type == "above_object"
                         and decision.grounding
                         and decision.grounding.get("target_visible") is True
                     )
                     if visible_target and not coarse_single_flight and not ego_only:
-                        # 没有可用RGB-D树点时，仍按约5米提出可见目标方向短步，
-                        # 但不越过安全规划器的步长、垂直位移和障碍检查。
+                        # With no RGB-D point for the tree, propose a short step along its bearing
+                        # subject to the planner's travel, vertical movement and clearance constraints.
                         tree_step = float(navigation_cfg.get("tree_step_m", 5.0))
                         max_step = float(cfg.get("safety", {}).get("max_step_m", tree_step))
                         decision.lookahead_m = min(max_step, max(decision.lookahead_m, tree_step))
                         step_row["decision"]["lookahead_m"] = decision.lookahead_m
                         motion = local_planner.plan(obs, obs.pose, decision)
                         if motion.accepted:
-                            goal_manager.last_reason = "目标可见但三维锚点未锁定；安全短步获取新视角"
+                            goal_manager.last_reason = "Target visible without a 3D anchor. Take a short safe step for a new view."
                         else:
-                            goal_manager.last_reason = f"目标可见但短视觉航点未通过安全检查：{motion.reason}"
+                            goal_manager.last_reason = f"Target visible, but the short visual waypoint failed the safety check: {motion.reason}"
                     else:
                         motion = SafeMotion(False,None,[],0,goal_manager.last_reason)
                     step_row["target_state"] = goal_manager.summary()
@@ -1811,18 +1812,18 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
             }
             if interactive:
                 print(
-                    f"{'EGO 规划' if ego_only else '深度安全检查'}：{'通过' if motion.accepted else '拦截'}；"
+                    f"{'EGO planning' if ego_only else 'Depth safety check'}: {'passed' if motion.accepted else 'blocked'}. "
                     f"{motion.reason}",
                     flush=True,
                 )
-            # 被安全检查拒绝时，反馈原因并等待下一轮重新决策。
+            # Feed a rejection back to the next decision.
             if not motion.accepted or motion.target is None:
                 if stream_tracking:
                     backend.stop_tracking()
                     time.sleep(0.2)
                 goal_manager.invalidate("safety_rejection")
                 blocked_streak += 1
-                feedback = f"安全检查拒绝候选航点，原因为 {motion.reason}。请选择其他可见方向或获取新观测。"
+                feedback = f"Safety check rejected the candidate waypoint. Reason: {motion.reason}. Choose another visible direction or obtain a new observation."
                 step_row["execution"] = {
                     "status": "blocked",
                     "blocked_streak": blocked_streak,
@@ -1834,17 +1835,17 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 if event_driven and locked is None:
                     termination = "needs_grounding"
                     break
-                if subgoal_index not in approach_goals and event_driven and ("新视角" in motion.reason or "截断" in motion.reason):
+                if subgoal_index not in approach_goals and event_driven and ("new view" in motion.reason or "truncated" in motion.reason):
                     termination = "needs_new_view"
                     break
                 if blocked_streak >= int(run_cfg.get("max_blocked_replans", 5)):
                     if event_driven and locked is not None and locked.kind == "fine_memory_approach" and tree_range <= 6.0:
-                        continue  # 下一帧按实测位置切换为近处观察。
+                        continue  # Use the next measured pose to switch to close-range observation.
                     termination = "repeated_safety_rejection"
                     break
                 continue
 
-            # 向仿真器发送一个位姿目标，检查实际位移和碰撞结果。
+            # Send one pose target and check displacement and collision reports.
             if stream_tracking:
                 if nearby and locked.kind == "ego_approach":
                     circle = (tuple(tree_regions[subgoal_index][:2]), review_radius[subgoal_index])
@@ -1868,13 +1869,13 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 blocked_streak = 0
                 actual = exec_info.get("actual_position", list(motion.target.position))
                 trajectory.append([float(x) for x in actual])
-                feedback = f"已执行一个短位姿步，新位置为 {actual}。请根据新观测选择下一步。"
+                feedback = f"Executed a short step. New position: {actual}. Choose the next step from the new observation."
                 if "memory_approach" in step_row:
                     record = step_row["memory_approach"]
                     after = distance(actual[:2], record["target_ned"][:2])
                     record["horizontal_after_m"] = after
-                    feedback = (f"到记忆目标的水平距离从 {record['horizontal_before_m']:.2f} 米变为 "
-                                f"{after:.2f} 米，请用新视角复核树顶。")
+                    feedback = (f"Horizontal distance to the stored target changed from {record['horizontal_before_m']:.2f} m "
+                                f"to {after:.2f} m. Check the treetop from the new view.")
                     if interactive:
                         print(feedback, flush=True)
                 step_row["execution"] = {
@@ -1882,16 +1883,16 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                     **exec_info,
                 }
                 if interactive:
-                    print(f"无人机已移动到：{actual}", flush=True)
+                    print(f"Vehicle moved to {actual}", flush=True)
             else:
                 goal_manager.invalidate("execution_failed")
                 if getattr(backend, "physical_flight", False) and "actual_position" in exec_info:
                     trajectory.append([float(x) for x in exec_info["actual_position"]])
                 collision_count += int(bool(exec_info.get("collision")))
                 blocked_streak += 1
-                feedback = ("本步未到位或发生碰撞；当前实际位置已记录。请选择其他航点。"
+                feedback = ("The vehicle missed the waypoint or collided. The actual position was recorded. Choose another waypoint."
                             if getattr(backend, "physical_flight", False) else
-                            "仿真器拒绝移动或报告碰撞，已回滚位置。请选择更短距离或其他航点。")
+                            "The simulator rejected the move or reported a collision. The previous pose was restored. Choose a shorter move.")
                 step_row["execution"] = {
                     "status": "collision_or_rejected",
                     **exec_info,
@@ -1904,7 +1905,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 termination = "coarse_execution_failed"
                 break
             if coarse_single_flight and not ok:
-                # 粗飞命令只允许一次；未到点时停止并记录，避免自动重复长距离飞行。
+                # Record incomplete coarse approaches instead of repeating a long flight command.
                 termination = "coarse_flight_failed"
                 break
 
@@ -1922,22 +1923,22 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
     except KeyboardInterrupt as exc:
         termination = "interrupted"
         failure = exc
-        progress("收到 Ctrl+C，正在保存中断记录")
+        progress("Received Ctrl+C. Saving the interrupted flight.")
     except Exception as exc:
         termination = "error"
         failure = exc
-    # 即使取图或模型调用抛错，也尝试释放场景连接。
+    # Release the scene connection even if image capture or a model call fails.
     finally:
         stop_stack_watch()
-        progress(f'导航结束，终止状态 {termination}', announce=False)
+        progress(f"Navigation ended with status {termination}", announce=False)
         if session is None:
             if sheet_stage == "cross" and trajectory and getattr(backend, "physical_flight", False):
                 try:
                     standalone_pose = _endpoint_pose(backend, trajectory[0])
                 except Exception as exc:
-                    print(f"未能记录降落前实测位置，水平误差请人工核实：{exc}", flush=True)
+                    print(f"Failed to record the pre-landing position. Verify horizontal error manually: {exc}", flush=True)
             try:
-                with stage('关闭导航连接', announce=False):
+                with stage("Close navigation connection", announce=False):
                     backend.close()
                     if owns_ego:
                         ego_client.close()
@@ -1945,21 +1946,21 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                 if failure is None:
                     termination = "interrupted_during_cleanup"
                     failure = exc
-                progress("关闭连接时收到 Ctrl+C")
+                progress("Received Ctrl+C while closing the connection")
             except Exception as exc:
                 if failure is None:
                     termination = "cleanup_error"
                     failure = exc
-                progress(f"关闭导航连接失败：{type(exc).__name__}: {exc}")
+                progress(f"Failed to close connection: {type(exc).__name__}: {exc}")
 
     if interactive:
         print(
-            f"{'本条指令结束' if session else '交互导航结束'}：子目标完成 {subgoal_index}/{len(subgoals)}，"
-            f"导航轮数 {navigation_round}，逐步记录 {len(steps)}，碰撞计数 {collision_count}。",
+            f"{'Command ended' if session else 'Interactive navigation ended'}. Completed {subgoal_index}/{len(subgoals)} subgoals. "
+            f"Navigation rounds: {navigation_round}. Steps logged: {len(steps)}. Collisions: {collision_count}.",
             flush=True,
         )
     final_position = trajectory[-1] if trajectory else None
-    # 只有数据集路线有参考终点；自由路线不伪造基准终点指标。
+    # Only dataset episodes have reference endpoints for scoring.
     nav_error = distance(final_position, episode.end_pose.position) if episode and final_position else None
     success_threshold = float(cfg.get("evaluation", {}).get("success_distance_m", 20.0))
     endpoint_success = (
@@ -1972,7 +1973,7 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
         if episode is not None and endpoint_success and ref_len > 0
         else (0.0 if episode is not None else None)
     )
-    # 汇总路线进度、轨迹、安全状态、模型用量和逐步日志。
+    # Summarize route progress, trajectory, safety, model usage and step logs.
     result = {
         "schema_version": 1,
         "project": "UAV-VLN-ClosedLoop",
@@ -2043,17 +2044,17 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
                               "target_state":goal_manager.summary()},
         "online_memory": memory.as_dict(),
         "evaluation_note": (
-            "自由路线没有数据集终点，不计算终点成功率和 SPL。"
+            "Free flight has no reference endpoint. Success rate and SPL are unavailable."
             if episode is None
-            else "终点坐标仅用于评测，模型提示词只接收指令和在线观测。"
+            else "Reference coordinates are used only for evaluation. The model receives the instruction and online observations."
         ),
         "control_note": (
-            (f"{sim_cfg.get('name', '直连场景')}使用 EGO-Planner 局部轨迹点、原 RGB-D 深度走廊复核和 AirSim 单航点控制；"
-             "loop 每步重新观测；结束时尝试降落，轨迹截至降落前。")
+            (f"{sim_cfg.get('name', 'Direct scene')} uses EGO-Planner waypoints, RGB-D corridor checks and single-waypoint AirSim control. "
+             "The loop refreshes observations at each step and attempts to land at shutdown. The trajectory ends before landing.")
             if ego_client is not None else
-            f"{sim_cfg.get('name', '直连场景')}物理飞行，结束时尝试降落；轨迹截至降落前。"
+            f"{sim_cfg.get('name', 'Direct scene')} uses simulated flight physics. Landing is attempted after trajectory recording ends."
             if getattr(backend, "physical_flight", False) else
-            "使用 AirVLN ComputerVision 模式的位姿设定接口，结果属于仿真实验。"
+            "AirVLN ComputerVision mode sets the simulated pose directly."
         ),
         "config_path": config_path or cfg.get("_config_path"),
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -2068,9 +2069,9 @@ def _run_navigation(cfg: dict[str, Any], scene_id: int, instruction: str,
             from .experiment_sheet import export_result
             export_result(output)
     if isinstance(failure, KeyboardInterrupt):
-        print(f"导航已中断；中断记录已保存到 {output}", flush=True)
+        print(f"Navigation interrupted. Saved the flight record to {output}", flush=True)
         return output
     if failure and not isinstance(failure,ModelBudgetExceeded):
-        print(f"失败记录已保存到 {output}",flush=True)
+        print(f"Failure record saved to {output}", flush=True)
         raise failure
     return output

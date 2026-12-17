@@ -1,4 +1,4 @@
-"""D+ 的复核使用合成 RGB-D，测试全程不访问模型或 UE。"""
+"""Test D+ verification with synthetic RGB-D observations and no model or simulator."""
 from dataclasses import replace
 import os
 from unittest.mock import patch
@@ -17,12 +17,12 @@ def test_first_frame_unchanged_and_review_discards_unrelated_edge():
     obs = observation(depth=24)
     obs.depth_m[10:51, 20:29] = 6
     box, hint = [.25, .2, .75, .8], [.5, .5]
-    args = ([dict(bbox_norm=box, body_uv=hint)], obs, (0, 0, 0), 0, Subgoal('伞附近'), 90, 150)
+    args = ([dict(bbox_norm=box, body_uv=hint)], obs, (0, 0, 0), 0, Subgoal('near the umbrella'), 90, 150)
     first = rank_candidates(*args)[0]
     review = rank_candidates(*args, local_foreground=True)[0]
     assert first['ned'][0] == pytest.approx(6)
     assert review['ned'][0] == pytest.approx(24)
-    # 宽松规则允许前景点在 5×5 外，但要求窗内有支持该深度的点及远层。
+    # A foreground point may lie outside the 5x5 window if it contains both matching depth and a farther layer.
     obs.depth_m[30, 42] = 6.4
     assert rank_candidates(*args, local_foreground=True)[0]['ned'][0] == pytest.approx(6.4)
     obs.depth_m[30, 42] = 24
@@ -74,7 +74,7 @@ def test_do_not_override_a_matched_or_nearby_candidate():
 
 
 def test_dplus_preserves_accepted_evidence_instead_of_latching_onto_far_object():
-    # 合成场景中，首帧相机向下看到 16 m 外的目标，靠近后原点移到视野下方。
+    # The camera initially sees a target 16 m away. Its anchor drops below the frame on approach.
     def view(position, depth):
         if position[0] == 0:
             return replace(observation(position, depth), camera_position=(0., 0., 0.))
@@ -103,7 +103,7 @@ def test_dplus_still_confirms_visible_target_with_ego():
 
 
 def test_blind_zone_alone_must_not_prevent_a_real_correction():
-    # 04、08 的首选来自提示点附近没有量到的深度层。即使它投影到画面下方也允许纠错。
+    # Allow correction if the original depth lacks local support, even when the point projects below the frame.
     def view(position, depth):
         if position[0] == 0:
             obs = replace(observation(position, 26.), camera_position=(0., 0., 0.))

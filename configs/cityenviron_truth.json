@@ -4,84 +4,84 @@
   "tasks": [
     {
       "id": "01",
-      "cmd": "飞向起飞时机头正前方离起点最近的第一盏路灯，到它附近停下。",
+      "cmd": "Fly to the first streetlight straight ahead, counting from the takeoff point, and stop nearby.",
       "start": "A",
       "actor": "SL_01_Mesh37_641",
       "radius": 10
     },
     {
       "id": "02",
-      "cmd": "飞向起飞时机头正前方由近到远第二盏路灯，到它附近停下。",
+      "cmd": "Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby.",
       "start": "A",
       "actor": "SL_01_Mesh36_640",
       "radius": 10
     },
     {
       "id": "03",
-      "cmd": "飞向起飞时机头正前方离起点最近的第一棵树，到它附近停下。",
+      "cmd": "Fly to the first tree straight ahead, counting from the takeoff point, and stop nearby.",
       "start": "B",
       "actor": "Tree_B17",
       "radius": 10
     },
     {
       "id": "04",
-      "cmd": "飞向起飞时机头正前方由近到远第二棵树，到它附近停下。",
+      "cmd": "Fly to the second tree straight ahead, counting from the takeoff point, and stop nearby.",
       "start": "B",
       "actor": "Tree_B16",
       "radius": 10
     },
     {
       "id": "05",
-      "cmd": "飞向起飞时机头正前方离起点最近的第一盏路灯，到它附近停下。",
+      "cmd": "Fly to the first streetlight straight ahead, counting from the takeoff point, and stop nearby.",
       "start": "C",
       "actor": "BP_LightPost2",
       "radius": 10
     },
     {
       "id": "06",
-      "cmd": "飞向起飞时机头正前方由近到远第二盏路灯，到它附近停下。",
+      "cmd": "Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby.",
       "start": "C",
       "actor": "BP_LightPost3",
       "radius": 10
     },
     {
       "id": "07",
-      "cmd": "飞向起飞时机头正前方最近的一张长椅，到它附近停下。",
+      "cmd": "Fly to the nearest bench straight ahead relative to the takeoff heading and stop nearby.",
       "start": "D",
       "actor": "Bench_67",
       "radius": 10
     },
     {
       "id": "08",
-      "cmd": "飞向起飞时机头正前方最近的一张长椅，靠近到水平距离 5 米以内停下。",
+      "cmd": "Fly to the nearest bench straight ahead relative to the takeoff heading and stop within 5 m horizontally.",
       "start": "D",
       "actor": "Bench_67",
       "radius": 5
     },
     {
       "id": "09",
-      "cmd": "飞向起飞时机头正前方最近的一座喷泉，到它附近停下。",
+      "cmd": "Fly to the nearest fountain straight ahead relative to the takeoff heading and stop nearby.",
       "start": "E",
       "actor": "Fountain_mdl2_281",
       "radius": 10
     },
     {
       "id": "10",
-      "cmd": "飞向起飞时机头正前方最近的一座喷泉，靠近到水平距离 5 米以内停下。",
+      "cmd": "Fly to the nearest fountain straight ahead relative to the takeoff heading and stop within 5 m horizontally.",
       "start": "E",
       "actor": "Fountain_mdl2_281",
       "radius": 5
     },
     {
       "id": "11",
-      "cmd": "飞向起飞时机头正前方最近的一座公交候车亭，到它附近停下。",
+      "cmd": "Fly to the nearest bus shelter straight ahead relative to the takeoff heading and stop nearby.",
       "start": "F",
       "actor": "BusStop_34",
       "radius": 10
     },
     {
       "id": "12",
-      "cmd": "飞向起飞时机头正前方最近的一座公交候车亭，靠近到水平距离 5 米以内停下。",
+      "cmd": "Fly to the nearest bus shelter straight ahead relative to the takeoff heading and stop within 5 m horizontally.",
       "start": "F",
       "actor": "BusStop_34",
       "radius": 5

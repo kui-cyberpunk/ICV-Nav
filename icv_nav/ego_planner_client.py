@@ -24,7 +24,7 @@ from .geometry import depth_cloud_world
 from .types import Observation
 
 
-# Windows 关闭导航窗口时，WSL 收到管道 EOF，只停止本次启动的 roslaunch。
+# When the Windows console closes, EOF tells WSL to stop only this roslaunch process.
 _WSL_SUPERVISOR = """
 import os, select, signal, subprocess, sys
 child = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, start_new_session=True)
@@ -53,7 +53,7 @@ class EGOPlannerRejected(RuntimeError):
 
 
 class EGOTrackingPending(EGOPlannerRejected):
-    """当前跟踪目标仍在等待新的轨迹指令。"""
+    """No fresh trajectory command has arrived for the current tracking goal."""
 
 
 class EGONoLocalCloud(EGOPlannerRejected):
@@ -168,7 +168,7 @@ class EGOPlannerClient:
                 check=True, capture_output=True, text=True, timeout=15,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise EGOBridgeError(f"无法读取 WSL 发行版 {self.distro} 的 IP：{exc}") from exc
+            raise EGOBridgeError(f"Could not read the IP address of WSL distribution {self.distro}: {exc}") from exc
         for item in result.stdout.split():
             try:
                 address = ipaddress.ip_address(item)
@@ -176,7 +176,7 @@ class EGOPlannerClient:
                 continue
             if address.version == 4 and not address.is_loopback:
                 return str(address)
-        raise EGOBridgeError(f"WSL {self.distro} 没有报告可用 IPv4 地址：{result.stdout!r}")
+        raise EGOBridgeError(f"WSL {self.distro} returned no usable IPv4 address: {result.stdout!r}")
 
     def _request(self, payload: dict[str, Any], timeout_s: float = 3.0) -> dict[str, Any]:
         if self.host == "auto":
@@ -190,10 +190,10 @@ class EGOPlannerClient:
                 with sock.makefile("rb") as stream:
                     response = stream.readline(96 * 1024 * 1024)
             if not response:
-                raise EGOBridgeError("WSL EGO 桥接服务提前关闭了连接")
+                raise EGOBridgeError("The WSL EGO bridge closed the connection early.")
             return json.loads(response.decode("utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise EGOBridgeError(f"连接 WSL EGO 桥接服务 {self.host}:{self.port} 失败：{exc}") from exc
+            raise EGOBridgeError(f"Could not reach the WSL EGO bridge at {self.host}:{self.port}: {exc}") from exc
 
     def connect(self, *, cancel_event: Event | None = None) -> None:
         """Connect to a running bridge or start the project's ROS launch in WSL."""
@@ -209,10 +209,10 @@ class EGOPlannerClient:
             self._info = {"protocol": reply.get("protocol", 1), "host": self.host, "port": self.port, "started_by_loop": False}
             return
         except ValueError as exc:
-            raise EGOBridgeError(f"EGO 端口已有服务，但握手被拒绝：{exc}。请先关闭占用此端口的导航窗口。") from exc
+            raise EGOBridgeError(f"The service on the EGO port rejected the handshake: {exc}. Close the navigation session using that port first.") from exc
         except EGOBridgeError as first_error:
             if not self.autostart:
-                raise EGOBridgeError(f"EGO 服务未运行且未启用自动启动：{first_error}") from first_error
+                raise EGOBridgeError(f"EGO is offline and auto_start is disabled: {first_error}") from first_error
 
         if cancel_event.is_set():
             raise CancelledError()
@@ -241,10 +241,10 @@ class EGOPlannerClient:
             )
         except OSError as exc:
             self._close_log()
-            raise EGOBridgeError(f"无法自动启动 WSL EGO-Planner：{exc}") from exc
+            raise EGOBridgeError(f"Could not start EGO-Planner in WSL: {exc}") from exc
         self._owns_process = True
         deadline = time.monotonic() + float(self.cfg.get("startup_timeout_s", 60))
-        last_error = "服务尚未就绪"
+        last_error = "Service not ready"
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
                 break
@@ -263,7 +263,7 @@ class EGOPlannerClient:
                 raise CancelledError()
         self.close()
         raise EGOBridgeError(
-            f"等待 EGO 桥接握手失败：{last_error}。启动日志：{self._log_path}"
+            f"EGO bridge handshake failed: {last_error}. See {self._log_path} for the startup log."
         )
 
     def plan(self, observation: Observation, target_ned,
@@ -272,15 +272,15 @@ class EGOPlannerClient:
              request_timeout_s: float | None = None,
              max_depth_m: float = 80.0) -> EGOPlan:
         if not self._connected:
-            raise EGOBridgeError("EGO 桥接客户端尚未连接")
-        # 默认采用观测的有效深度范围，由 EGO 决定点是否进入本地地图。
+            raise EGOBridgeError("The EGO bridge client is not connected.")
+        # Pass the valid depth range to EGO and let its local map select the relevant points.
         max_range = min(max_depth_m, float(self.cfg.get("max_range_m", max_depth_m)))
         points_ned = depth_cloud_world(
             observation.depth_m, observation.camera_position, observation.camera_orientation,
             horizontal_fov_deg, stride=max(1, int(pointcloud_stride)), max_depth_m=max_range,
         )
         if not len(points_ned):
-            raise EGONoLocalCloud(f"当前 RGB-D 在 {max_range:g} 米内没有有效点云")
+            raise EGONoLocalCloud(f"No valid RGB-D points within {max_range:g} m")
         # Point projection above is in AirSim NED; ROS expects ENU x=east,y=north,z=up.
         points_enu = np.ascontiguousarray(points_ned[:, [1, 0, 2]], dtype=np.float32)
         points_enu[:, 2] *= -1.0
@@ -303,12 +303,12 @@ class EGOPlannerClient:
         if tracking_id is not None:
             payload.update(op="track", tracking_id=tracking_id,
                            velocity_enu=ned_to_enu_position(velocity_ned).tolist())
-            timeout = 7.0  # 桥接端首次等待 ROS 订阅连接可达 5 秒。
+            timeout = 7.0  # The first connection can take up to 5 seconds to establish ROS subscriptions.
         reply = self._request(payload, timeout_s=timeout)
         if not reply.get("ok"):
             if tracking_id and (reply.get("status") == "tracking_pending"
-                                or reply.get("error") == "等待 EGO 的新鲜轨迹设定点"):
-                raise EGOTrackingPending("等待 EGO 的新鲜轨迹设定点")
+                                or reply.get("error") == "Waiting for a fresh EGO trajectory setpoint"):
+                raise EGOTrackingPending("Waiting for a fresh EGO trajectory setpoint")
             raise EGOPlannerRejected(str(reply.get("error", "EGO planner rejected the goal")))
         waypoint_ned = enu_to_ned_position(reply["waypoint_enu"])
         return EGOPlan(

@@ -1,4 +1,4 @@
-"""请求和缓存测试：所有API均为明确的本地测试替身。"""
+"""Verify request accounting and caching with local API stubs."""
 from types import SimpleNamespace
 from pathlib import Path
 import tempfile
@@ -25,8 +25,8 @@ class AccountingTests(unittest.TestCase):
     def test_budget_counts_failed_attempt_and_has_no_extra_request(self):
         model=model_mock(limit=1)
         model.client.chat.completions.create.side_effect=TimeoutError('test-only')
-        with self.assertRaises(VLMError): model.ask_json('测试',purpose='visual_decision')
-        with self.assertRaises(ModelBudgetExceeded): model.ask_json('测试')
+        with self.assertRaises(VLMError): model.ask_json('test',purpose='visual_decision')
+        with self.assertRaises(ModelBudgetExceeded): model.ask_json('test')
         self.assertEqual(model.attempts,1)
         self.assertEqual(model.calls,0)
         self.assertEqual(model.client.chat.completions.create.call_count,1)
@@ -34,32 +34,32 @@ class AccountingTests(unittest.TestCase):
 
     def test_invalid_json_keeps_reported_tokens_and_request_count(self):
         model=model_mock(text='bad json')
-        with self.assertRaises(VLMError): model.ask_json('测试')
+        with self.assertRaises(VLMError): model.ask_json('test')
         self.assertEqual(model.calls,1)
         self.assertEqual(model.prompt_tokens,100)
         self.assertEqual(model.events[0]['status'],'invalid_json')
 
     def test_text_plan_cache_does_not_reuse_different_instruction_or_model(self):
-        text='{"subgoals":[{"label":"树顶部","goal_type":"above_object","clearance_m":5}]}'
+        text='{"subgoals":[{"label":"treetop","goal_type":"above_object","clearance_m":5}]}'
         model=model_mock(text,10)
         with tempfile.TemporaryDirectory() as folder:
             planner=RoutePlanner(model,cache_dir=folder)
-            goals,usage=planner.decompose('飞到树顶部上方5米')
+            goals,usage=planner.decompose('Fly 5 m above the treetop')
             self.assertEqual(goals[0].clearance_m,5)
-            _,usage=planner.decompose('飞到树顶部上方5米')
+            _,usage=planner.decompose('Fly 5 m above the treetop')
             self.assertTrue(usage['cache_hit'])
             self.assertEqual(model.attempts,1)
-            planner.decompose('飞到第二棵树顶部上方5米')
+            planner.decompose('Fly 5 m above the second tree')
             self.assertEqual(model.attempts,2)
             model.model='TEST-OTHER-MODEL'
-            planner.decompose('飞到树顶部上方5米')
+            planner.decompose('Fly 5 m above the treetop')
             self.assertEqual(model.attempts,3)
 
     def test_missing_goal_type_is_rejected_instead_of_assumed_visual(self):
-        model=model_mock('{"subgoals":[{"label":"树顶上方5米","clearance_m":5}]}')
+        model=model_mock('{"subgoals":[{"label":"5 m above the treetop","clearance_m":5}]}')
         planner=RoutePlanner(model)
-        with self.assertRaisesRegex(ValueError,'缺少goal_type'):
-            planner.decompose('飞到树顶上方5米')
+        with self.assertRaisesRegex(ValueError,'missing goal_type'):
+            planner.decompose('Fly 5 m above the treetop')
 
 
 if __name__=='__main__': unittest.main()

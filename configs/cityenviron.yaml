@@ -34,7 +34,7 @@ simulator:
   port: 41451
   pose_tolerance_m: 0.4
   speed_m_s: 1.0
-  start_hint: 请双击UAV/AirSim/CityEnviron中的低画质启动快捷方式，等待地图加载；关闭其他场景。
+  start_hint: Run scripts/open_cityenviron.bat and wait for CityEnviron to load. Only one scene can use port 41451.
   vehicle_name: SimpleFlight
 vlm:
   max_subgoals: 8

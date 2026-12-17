@@ -150,8 +150,8 @@ class EgoTcpBridge:
                   PointField(name="y", offset=4, datatype=PointField.FLOAT32, count=1),
                   PointField(name="z", offset=8, datatype=PointField.FLOAT32, count=1)]
         cloud_msg = point_cloud2.create_cloud(cloud_header, fields, cloud.tolist())
-        # ROS1 在首个 TCP 请求刚到时，发布端和 EGO 订阅端可能还没完成连接握手。
-        # 等到里程计、点云和目标三条话题都有订阅者，再送输入快照。
+        # The first TCP request can arrive before ROS subscribers finish connecting.
+        # Wait for odometry, cloud and goal subscribers before publishing the snapshot.
         connection_deadline = time.monotonic() + 5.0
         while (time.monotonic() < connection_deadline and not rospy.is_shutdown()
                and (self.odom_pub.get_num_connections() == 0
@@ -176,10 +176,10 @@ class EgoTcpBridge:
             self.odom_pub.publish(odom)
             self.cloud_pub.publish(cloud_msg)
             time.sleep(0.08)
-        # 等待占据图更新定时器消费这一帧点云，再提交目标。
+        # Let the occupancy map consume this cloud before submitting the goal.
         time.sleep(0.20)
 
-        # 记录输入快照后的轨迹基线，并用 ROS ack 确认 FSM 已收到本次目标。
+        # Record the trajectory baseline and wait for the FSM to acknowledge this goal.
         with self.condition:
             before_id = self.latest_trajectory_id
             self.commands.clear()
@@ -264,7 +264,7 @@ class EgoTcpBridge:
             pose.pose.position.x, pose.pose.position.y, pose.pose.position.z = map(float, target)
             pose.pose.orientation.w = 1.0
             goal.poses = [pose]
-            # 让占据图先消费新点云；后续只更新观测，不重复提交同一目标。
+            # Refresh the cloud without resubmitting the same goal.
             time.sleep(0.12)
             self.goal_pub.publish(goal)
 
@@ -275,7 +275,7 @@ class EgoTcpBridge:
                     or command["trajectory_id"] == self.tracking_baseline
                     or command["flag"] != 1 or time.monotonic() - command["received_at"] > 0.35):
                 return {"ok": False, "request_id": request_id,
-                        "status": "tracking_pending", "error": "等待 EGO 的新鲜轨迹设定点"}
+                        "status": "tracking_pending", "error": "Waiting for a fresh EGO trajectory setpoint"}
             return {"ok": True, "request_id": request_id,
                     "trajectory_id": command["trajectory_id"], "waypoint_enu": command["position"],
                     "point_count": point_count, "position_commands_seen": 1}

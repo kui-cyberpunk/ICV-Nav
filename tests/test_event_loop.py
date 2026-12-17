@@ -1,4 +1,4 @@
-"""完整入口的合成闭环测试；模型/物理均为测试替身，不是真实实验。"""
+"""Exercise the full navigation loop with synthetic observations and mock model decisions."""
 import json
 from pathlib import Path
 import tempfile
@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from icv_nav.config import load_config, PROJECT_ROOT
-from icv_nav.loop import run_instruction
+from icv_nav.loop import relative_destination, run_instruction
+from icv_nav.motion import split_motion
 from icv_nav.types import PoseState
 from test_goal_manager import observation
 from test_model_accounting import model_mock
@@ -32,17 +33,42 @@ class BackendStub:
     def close(self): self.closed=True
 
 
+class MotionTests(unittest.TestCase):
+    def test_body_relative_commands_use_current_heading_and_ned_height(self):
+        for command, expected in [
+            ("Fly forward 10 m", (0, 10, -3)),
+            ("Move backward 2 meters", (0, -2, -3)),
+            ("Fly left 3 m", (3, 0, -3)),
+            ("Fly right 4 m", (-4, 0, -3)),
+            ("Climb 10 m", (0, 0, -13)),
+            ("Descend 1.5 m", (0, 0, -1.5)),
+        ]:
+            with self.subTest(command=command):
+                direction, distance, rest = split_motion(command)
+                self.assertEqual(rest, "")
+                target = relative_destination((0, 0, -3), 90, direction, distance)
+                for actual, wanted in zip(target, expected, strict=True):
+                    self.assertAlmostEqual(actual, wanted)
+
+    def test_turn_and_climb_leave_the_visual_instruction_intact(self):
+        visual = "find the nearest car"
+        turn, degrees, tail = split_motion("Turn left 135 degrees, then climb ten meters and " + visual)
+        self.assertEqual((turn, degrees), ("turn_left", 135))
+        self.assertEqual(split_motion(tail), ("up", 10, visual))
+        self.assertEqual(split_motion("Turn around"), ("turn_right", 180, ""))
+
+
 class LoopTests(unittest.TestCase):
     def run_case(self, folder, event_driven, max_steps=6, budget=20, top=False, blocked=False, api_error=False, object_grounded=False, coarse_first=False, use_ego=False, clearance=None, pending_frames=0, wait_timeout=12, ego_only=False, waypoint=(1.,0.,0.), ego_error=None, elevated_view=False, arrival=None, tracking_depth=35):
         cfg=load_config(PROJECT_ROOT/'configs'/'ue.yaml')
         cfg['results_dir']=folder
         cfg['navigation']['visual_arrival_review'] = arrival is not None
-        # 调度对照固定2米执行步长，以保持6个move的测试条件不随用户运行配置改变。
+        # Fix each step at 2 m so user settings cannot change the six-move comparison.
         cfg['safety']['max_step_m']=2
         cfg['navigation']['event_driven']=event_driven
         cfg['navigation']['cache_routes']=False
         if object_grounded:
-            # 固定深度替身不会模拟透视变化，本测试只跟踪第一次测到的固定目标。
+            # The fixed-depth stub has no parallax. Track only the original world point.
             cfg['navigation']['max_goal_steps'] = 20
         if use_ego:
             cfg['planner']={'backend':'ego', 'obstacle_avoidance':'ego_only' if ego_only else 'depth_recheck'}
@@ -62,7 +88,7 @@ class LoopTests(unittest.TestCase):
             backend.tracking_velocity = lambda: (0,0,0)
             backend.stop_tracking = lambda: None
             backend.follow_track_sample = backend.move_one_setpoint
-        replies=[{'subgoals':[{'label':'TEST-树顶部' if top else 'TEST-道路',
+        replies=[{'subgoals':[{'label':'TEST-treetop' if top else 'TEST-road',
                   'goal_type':'above_object' if top else 'visual','clearance_m':clearance if top else 0}]}]
         grounding=({'target_visible':True,'top_visible':True,'bbox_norm':[.2,.2,.8,.8],
                     'anchor_uv':[.5,.22]} if object_grounded else {'top_visible':False})
@@ -101,9 +127,9 @@ class LoopTests(unittest.TestCase):
             ego_patch = patch('icv_nav.loop.EGOPlannerClient',return_value=fake_ego) if use_ego else patch('icv_nav.loop.EGOPlannerClient')
             with ego_patch:
                 if api_error:
-                    with self.assertRaises(Exception): run_instruction(cfg,0,'TEST-指令',max_steps=max_steps)
+                    with self.assertRaises(Exception): run_instruction(cfg,0,'TEST-instruction',max_steps=max_steps)
                     output=next(Path(folder).glob('*interactive*.json'))
-                else:output=run_instruction(cfg,0,'TEST-指令',max_steps=max_steps)
+                else:output=run_instruction(cfg,0,'TEST-instruction',max_steps=max_steps)
         result=json.loads(output.read_text(encoding='utf-8'))
         self.assertTrue(backend.closed)
         return result,backend,model
@@ -143,7 +169,7 @@ class LoopTests(unittest.TestCase):
         row=result['steps'][0]['local_planner']['ego']
         self.assertEqual(row['status'],'waypoint_received')
         self.assertEqual(row['trajectory_id'],7)
-        self.assertIn('深度复核通过',result['steps'][0]['safe_plan']['reason'])
+        self.assertIn('depth check passed',result['steps'][0]['safe_plan']['reason'])
 
     def test_ego_only_executes_vertical_sample_outside_front_camera(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -160,7 +186,7 @@ class LoopTests(unittest.TestCase):
                 pending_frames=1, elevated_view=True,
                 ego_error=EGONoLocalCloud("no cloud"))
         self.assertEqual(backend.moves, [])
-        # 首帧等待轨迹，随后实际调用 EGO 并收到无点云错误。
+        # Wait for the first trajectory, then exercise the planner's missing-cloud error.
         self.assertEqual(result['steps'][0]['target_state']['goal']['kind'], 'ego_approach')
         self.assertEqual(result['steps'][1]['local_planner']['ego'],
                          {'status': 'rejected', 'reason': 'no cloud'})
@@ -223,7 +249,7 @@ class LoopTests(unittest.TestCase):
         self.assertIsNone(rows[0]["target_state"]["coarse_crown_ned"])
         self.assertEqual(goal["kind"], "ego_approach")
         self.assertAlmostEqual(goal["position"][0], 26)
-        # 树顶未确认时 40 米内按配置抬高 5 米，不用框上沿推算未经确认的高度。
+        # Within 40 m of an unconfirmed treetop, climb the configured 5 m instead of using the top of the box.
         self.assertAlmostEqual(goal["position"][2], -5.)
         self.assertTrue(all(row["target_state"]["goal"]["position"] == goal["position"] for row in rows))
         self.assertEqual(backend.moves, [tuple(goal["position"])])

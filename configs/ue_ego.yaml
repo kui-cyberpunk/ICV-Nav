@@ -16,7 +16,7 @@ simulator:
   client_module: cosysairsim
   name: UE-DowntownWest
   expected_settings_version: 2.0
-  start_hint: 请打开DronePractice的城市地图并点击运行；停止其他占用41451的场景。
+  start_hint: Open DowntownWest in DronePractice and press Play. Only one scene can use port 41451.
   control_method: velocity
   takeoff_before_planning: true
   takeoff_height_m: 3.0
@@ -63,7 +63,7 @@ navigation:
   minimum_overhead_clearance_m: 1.0
   tree_observation_clearance_m: 5.0
   far_review_range_m: 40.0
-  max_depth_m: 150.0  # 目标定位距离；局部避障地图仍按 map.max_depth_m 更新
+  max_depth_m: 150.0  # Target range. The local map uses map.max_depth_m.
   tree_fine_range_m: 10.0
   tree_coarse_standoff_m: 9.0
   tree_coarse_max_flight_m: 80.0

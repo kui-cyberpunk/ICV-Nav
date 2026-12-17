@@ -1,4 +1,4 @@
-"""CityV1 起点、图像和离线任务契约，无需启动 AirSim。"""
+"""Check CityV1 start poses, image decoding and task geometry offline."""
 import json
 import math
 from types import SimpleNamespace
@@ -39,7 +39,7 @@ def test_city_catalog_and_independent_geometry():
         dist, selected = sorted(candidates)[1 if i < 6 and i % 2 else 0]
         assert selected == row["actor"] and 10 < dist <= 45
         assert row["radius"] == (5 if i >= 6 and i % 2 else 10)
-        assert (row["radius"] == 5) == ("5 米" in t["cmd"])
+        assert (row["radius"] == 5) == ("5 m" in t["cmd"])
 
 
 def test_place_start_before_flight(monkeypatch):
@@ -59,10 +59,10 @@ def test_place_start_before_flight(monkeypatch):
     fake.client.reset.assert_called_once()
     fake.prepare_navigation.assert_not_called()
     fake.heading.return_value += 40
-    with pytest.raises(RuntimeError, match="位姿偏差"):
+    with pytest.raises(RuntimeError, match="pose error"):
         city_setup.place_start(cfg, "06")
     fake.client.simListSceneObjects.return_value = []
-    with pytest.raises(RuntimeError, match="未重置"):
+    with pytest.raises(RuntimeError, match="not reset"):
         city_setup.place_start(cfg, "06")
     assert fake.client.reset.call_count == 2
 

@@ -17,7 +17,7 @@ with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
 
 
 class DPlusEntryTests(unittest.TestCase):
-    @unittest.skipUnless(os.name == "nt", "BAT 菜单需要 Windows cmd")
+    @unittest.skipUnless(os.name == "nt", "Batch menus require the Windows command shell")
     def test_v4_and_city_menus_keep_each_group_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -57,14 +57,14 @@ class DPlusEntryTests(unittest.TestCase):
                 patch.object(experiment_row, "ROOT", Path(tmp) / "project"), \
                 patch.dict(os.environ, UAV_INSTANCE_METHOD="D+", UAV_EXPERIMENT_STAGE="formal",
                            UAV_NEAR_APPROACH="1", UAV_TASK_VERSION="V4"):
-            catalog = Path(tmp) / "project/data/DowntownWest_20条导航任务_V4.md"
+            catalog = Path(tmp) / "project/data/downtownwest_v4.md"
             catalog.parent.mkdir(parents=True)
-            catalog.write_text("I=(0,0,138)\n|17|I|0|找第一张长椅。|bench|20|C|\n", encoding="utf-8")
+            catalog.write_text("I=(0,0,138)\n|17|I|0|Find the first bench.|bench|20|C|\n", encoding="utf-8")
             scene = "UE-DowntownWest"
             stage = experiment_sheet.experiment_stage(scene)
             self.assertEqual(stage, "formal")
             command, number = experiment_sheet.select_task("17", scene)
-            self.assertEqual((command, number), ("找第一张长椅。", "17"))
+            self.assertEqual((command, number), ("Find the first bench.", "17"))
             record = Path(tmp) / "example.json"
             record.write_text(json.dumps(dict(
                 scene_name=scene, experiment_stage=stage, instance_method="D+", task_version="V4",

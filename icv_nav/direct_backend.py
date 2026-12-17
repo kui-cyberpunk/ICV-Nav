@@ -1,4 +1,4 @@
-"""UE/Cosys-AirSim与CityEnviron/原版AirSim共用的直连后端。"""
+"""Direct simulator backend for Cosys-AirSim in Unreal and AirSim in CityEnviron."""
 from __future__ import annotations
 
 import importlib
@@ -19,11 +19,11 @@ from .types import PoseState
 
 
 class TakeoffCollision(RuntimeError):
-    """起飞中检测到新的碰撞事件。"""
+    """A new collision occurred during takeoff."""
 
 
 class AirSimDirectBackend(AirVLNBackend):
-    """复用观测数据格式，用真实仿真飞行取代瞬移式位姿设置。"""
+    """Use the shared observation format and fly with simulator controls."""
 
     physical_flight = True
 
@@ -33,10 +33,10 @@ class AirSimDirectBackend(AirVLNBackend):
         self.camera_name = str(cfg.get("camera_name", "0"))
         self._control = False
         self.velocity_control = cfg.get("control_method", "position") == "velocity"
-        self.profile_name = str(cfg.get("name", "UE场景"))
+        self.profile_name = str(cfg.get("name", "Unreal scene"))
         self.client_module = str(cfg.get("client_module", "cosysairsim"))
         if self.client_module not in {"airsim", "cosysairsim"}:
-            raise ValueError("client_module只支持airsim或cosysairsim")
+            raise ValueError("client_module must be airsim or cosysairsim")
         self.connection_info = {}
         self._track_thread = None
         self._track_stop = threading.Event()
@@ -55,38 +55,38 @@ class AirSimDirectBackend(AirVLNBackend):
                 pass
         except OSError as exc:
             raise RuntimeError(
-                f"未连接到{self.profile_name}（{host}:{port}）："
-                + str(self.cfg.get("start_hint", "请先启动场景，保持运行且未暂停。"))
+                f"Could not connect to {self.profile_name} at {host}:{port}. "
+                + str(self.cfg.get("start_hint", "Start the scene and leave it running and unpaused."))
             ) from exc
         source = Path(self.cfg["client_source"])
         if not (source / self.client_module).is_dir():
-            raise RuntimeError(f"找不到{self.client_module}客户端：{source}")
+            raise RuntimeError(f"Cannot find the {self.client_module} client at {source}")
         if str(source) not in sys.path:
             sys.path.insert(0, str(source))
         self.airsim = importlib.import_module(self.client_module)
         if Path(self.airsim.__file__).resolve().parent != (source / self.client_module).resolve():
-            raise RuntimeError("已加载的客户端来自其他目录，请重启Python并核对client_source")
+            raise RuntimeError("A client from another directory is loaded. Check client_source and restart Python.")
         self.client = self.airsim.MultirotorClient(ip=host, port=port, timeout_value=30)
         if not self.client.ping():
-            raise RuntimeError(f"{self.profile_name}接口没有响应ping")
+            raise RuntimeError(f"{self.profile_name} did not respond to ping")
         if self.vehicle_name not in self.client.listVehicles():
-            raise RuntimeError(f"找不到无人机 {self.vehicle_name}，请检查场景配置")
+            raise RuntimeError(f"Vehicle {self.vehicle_name} was not found. Check the scene configuration.")
         if self.client.simIsPause():
-            raise RuntimeError("仿真已暂停，请取消暂停后重试")
+            raise RuntimeError("Resume the paused simulation before continuing.")
         settings = json.loads(self.client.getSettingsString())
         version = settings.get("SettingsVersion")
         expected_version = self.cfg.get("expected_settings_version")
-        # 某些已编译插件在使用默认配置时返回{}，不能把未知版本误判为不兼容。
-        # 已知冲突仍拦截；未知时记录缺失，不伪称版本已验证。
+        # Some compiled plugins return an empty settings object when using defaults.
+        # Only a known version mismatch indicates an incompatible configuration.
         if expected_version is not None and version is not None and version != expected_version:
             raise RuntimeError(
-                f"当前场景SettingsVersion={version}，配置要求{expected_version}；"
-                "可能连错场景或启动时没有加载指定settings.json。"
+                f"Scene SettingsVersion={version}, expected {expected_version}. "
+                "The wrong scene may be running or the simulator may have skipped settings.json."
             )
         camera = self.client.simGetCameraInfo(self.camera_name, vehicle_name=self.vehicle_name)
         expected = float(self.cfg.get("horizontal_fov_deg", 90))
         if abs(float(camera.fov) - expected) > 0.5:
-            raise RuntimeError(f"相机FOV={camera.fov}，与投影配置{expected}不一致")
+            raise RuntimeError(f"Camera FOV {camera.fov} differs from projection FOV {expected}")
         self.connection_info = {
             "profile": self.profile_name, "backend": "direct",
             "client_module": self.client_module, "client_source": str(source),
@@ -97,10 +97,10 @@ class AirSimDirectBackend(AirVLNBackend):
         }
 
     def reset(self, start_pose):
-        raise RuntimeError("直连模式不接受AerialVLN任务起点；请使用interactive自由指令")
+        raise RuntimeError("Direct mode does not accept AerialVLN start poses. Use interactive mode.")
 
     def observe(self):
-        """读取 RGB-D，并在场景没有采用期望分辨率时给出一次明确提示。"""
+        """Read RGB-D and warn once if the scene resolution differs from the profile."""
         self._last_observation_at = time.monotonic()
         observation = super().observe()
         width = int(observation.rgb.shape[1])
@@ -114,9 +114,9 @@ class AirSimDirectBackend(AirVLNBackend):
             expected_height = int(self.cfg.get("expected_image_height", 0) or 0)
             if expected_width > 0 and expected_height > 0 and (width, height) != (expected_width, expected_height):
                 warnings.warn(
-                    f"UE 当前 RGB-D 为 {width}×{height}，配置期望 {expected_width}×{expected_height}；"
-                    "本次运行仍未加载 UAV\\AirSim\\Config\\settings.json 中的相机分辨率，"
-                    "请停止 PIE 并重启 UE 编辑器后再运行。",
+                    f"RGB-D resolution is {width}x{height}, expected {expected_width}x{expected_height}. "
+                    "Check the camera resolution in UAV/AirSim/Config/settings.json. "
+                    "Stop Play in Editor and restart Unreal before trying again.",
                     UserWarning,
                 )
             self._image_resolution_checked = True
@@ -128,14 +128,14 @@ class AirSimDirectBackend(AirVLNBackend):
         return math.degrees(math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z)))
 
     def observe_heading(self, heading):
-        """在仿真中原地转向，检查到达方位后才接受该方向的 RGB-D。"""
+        """Turn in place and verify the heading before accepting the new observation."""
         heading = (heading + 180) % 360 - 180
         self.client.hoverAsync(vehicle_name=self.vehicle_name).get()
         try:
             self.client.rotateToYawAsync(heading, timeout_sec=12, margin=3,
                                          vehicle_name=self.vehicle_name).get()
         finally:
-            # 超时、取图或后续视觉处理出错时，也停止未完成的转向任务。
+            # Cancel any unfinished turn on timeout or observation failure.
             cancel = getattr(self.client, "cancelLastTask", None)
             if cancel is not None:
                 cancel()
@@ -143,11 +143,11 @@ class AirSimDirectBackend(AirVLNBackend):
         obs = self.observe()
         error = (self.heading(obs.pose) - heading + 180) % 360 - 180
         if abs(error) > 5 or not obs.rgb.any():
-            raise RuntimeError("转向未到位或图像为空，停止本次搜索")
+            raise RuntimeError("Search stopped because the turn was incomplete or the image was empty.")
         return obs
 
     def observe_crown(self, obs, crown):
-        """保留相机安装位置，只转动相机对准世界坐标中的树冠。"""
+        """Aim the camera at a world-space canopy point without moving its mount."""
         air = self.airsim
         body = air.Quaternionr(*obs.pose.orientation)
         inverse = body.inverse()
@@ -172,13 +172,13 @@ class AirSimDirectBackend(AirVLNBackend):
             self._camera_mount = None
 
     def prepare_navigation(self):
-        """仅开始导航时接管和起飞；纯观测检查不会调用本方法。"""
+        """Take control only for navigation. Observation checks never call this method."""
         if self.client.isApiControlEnabled(vehicle_name=self.vehicle_name):
-            raise RuntimeError("无人机已由其他程序接管，请先停止键盘控制或其他导航程序")
+            raise RuntimeError("Another client controls this vehicle. Stop other keyboard or navigation clients first.")
         self.client.enableApiControl(True, vehicle_name=self.vehicle_name)
         self._control = True
         if not self.client.armDisarm(True, vehicle_name=self.vehicle_name):
-            raise RuntimeError("无人机解锁失败")
+            raise RuntimeError("Failed to arm the vehicle.")
         start = self._pose_state()
         height = self.cfg.get("takeoff_height_m")
         require_minimum_height = height is not None
@@ -187,9 +187,9 @@ class AirSimDirectBackend(AirVLNBackend):
         if height is not None:
             height = float(height)
             if not math.isfinite(height) or height <= 0:
-                raise ValueError("起飞高度必须是正的有限数")
-            print(f"正在起飞至起点上方至少 {height:g} 米", flush=True)
-            # NED 的 z 向下。目标加少量余量，达到控制容差内时仍高于最低要求。
+                raise ValueError("Takeoff height must be positive and finite.")
+            print(f"Taking off to at least {height:g} m above the start.", flush=True)
+            # NED z increases downward. Account for the controller tolerance at the target height.
             margin = float(self.cfg.get("pose_tolerance_m", 0.4)) + 0.1 if require_minimum_height else 0.0
             target = PoseState(
                 (start.position[0], start.position[1], start.position[2] - height - margin),
@@ -197,34 +197,34 @@ class AirSimDirectBackend(AirVLNBackend):
             )
             ok, info = self._move_velocity(target)
             if info["collision"]:
-                raise TakeoffCollision(f"起飞中发生新碰撞：{info['collision_object']}，已停止爬升")
+                raise TakeoffCollision(f"New collision during takeoff: {info['collision_object']}. Climb stopped.")
             if not ok:
-                raise RuntimeError("起飞未达到目标高度")
+                raise RuntimeError("Takeoff did not reach the requested height.")
         else:
             state = self.client.getMultirotorState(vehicle_name=self.vehicle_name)
             if state.landed_state == self.airsim.LandedState.Landed:
                 if not self.client.takeoffAsync(timeout_sec=20, vehicle_name=self.vehicle_name).get():
-                    raise RuntimeError("起飞没有成功完成")
+                    raise RuntimeError("Takeoff failed.")
         self.client.hoverAsync(vehicle_name=self.vehicle_name).get()
         if require_minimum_height and start.position[2] - self._pose_state().position[2] < height:
-            raise RuntimeError("悬停后的实测高度低于起飞要求")
+            raise RuntimeError("The measured hover height is below the requested takeoff height.")
         return start.position
 
     def move_one_setpoint(self, target: PoseState, *, max_distance_m=None, timeout_s=None):
-        """短距离飞向航点，同时检查新碰撞和位置；不瞬移、不回滚。"""
+        """Fly a short segment, checking position and new collisions without resetting the pose."""
         if not self._control:
-            raise RuntimeError("尚未调用prepare_navigation接管无人机")
+            raise RuntimeError("Call prepare_navigation to take control first.")
         start = self._pose_state()
         xyz = np.asarray(target.position, dtype=float)
         distance = float(np.linalg.norm(xyz - np.asarray(start.position)))
         distance_limit = float(max_distance_m if max_distance_m is not None
                                 else self.cfg.get("max_command_distance_m", 2.5))
         if not np.all(np.isfinite(xyz)) or distance > distance_limit:
-            raise ValueError("航点无效或超过直连模式的单步距离上限")
+            raise ValueError("Invalid waypoint or direct mode step limit exceeded.")
         if self.velocity_control:
             return self._move_velocity(target, timeout_s=timeout_s)
         before = self.client.simGetCollisionInfo(vehicle_name=self.vehicle_name)
-        # 保持规划器给出的机头朝向，使用NED米制世界坐标。
+        # Keep the planner heading and use world NED coordinates in meters.
         q = target.orientation
         yaw = math.degrees(math.atan2(2*(q[3]*q[2]+q[0]*q[1]), 1-2*(q[1]**2+q[2]**2)))
         timeout = float(timeout_s if timeout_s is not None else self.cfg.get("move_timeout_s", 15))
@@ -268,7 +268,7 @@ class AirSimDirectBackend(AirVLNBackend):
         return observation
 
     def _track_worker(self, collision_stamp):
-        """独立 RPC 客户端只负责短时速度控制，主线程独立取图、建图、写日志。"""
+        """Use a dedicated RPC client for velocity control while the main thread processes observations."""
         client = None
         last_sent = None
         moving = False
@@ -283,7 +283,7 @@ class AirSimDirectBackend(AirVLNBackend):
                 target, deadline, arrival_circle = self._track_sample
                 raw = client.simGetVehiclePose(vehicle_name=self.vehicle_name)
                 position = self._pose_state(raw).position
-                # 在控制线程按实测位置停发速度，不必等下一张深度图。
+                # Stop velocity commands using the measured position without waiting for the next depth frame.
                 if arrival_circle is not None:
                     center, radius = arrival_circle
                     if math.dist(position[:2], center) <= radius:
@@ -330,15 +330,15 @@ class AirSimDirectBackend(AirVLNBackend):
         self._track_thread.join()
         self._track_thread = None
         if self._track_failure is not None:
-            raise RuntimeError(f"轨迹控制线程失败：{self._track_failure}") from self._track_failure
+            raise RuntimeError(f"Trajectory control thread failed: {self._track_failure}") from self._track_failure
         if self._track_collision is not None:
-            raise RuntimeError(f"轨迹跟踪发生碰撞：{self._track_collision}")
+            raise RuntimeError(f"Trajectory tracking collision: {self._track_collision}")
 
     def follow_track_sample(self, target: PoseState, *, arrival_circle=None):
         if not self._control:
-            raise RuntimeError("尚未接管仿真无人机")
+            raise RuntimeError("The simulator vehicle is not under API control.")
         now = time.monotonic()
-        # 同时限制轨迹回复与输入 RGB-D 的年龄，不沿过期指令外推。
+        # Check the age of both the trajectory and its input observation before extrapolating.
         deadline = min(now + 1., getattr(self, "_last_observation_at", now) + 1.2)
         self._track_speed_limit_m_s = float(self.cfg.get(
             "coarse_speed_m_s", self.cfg.get("speed_m_s", 1)))
@@ -354,7 +354,7 @@ class AirSimDirectBackend(AirVLNBackend):
             self.stop_tracking()
         collision = self._track_collision
         if collision is not None:
-            # 返回碰撞给主循环记账，工作线程已停止发速度。
+            # The worker has stopped sending velocity commands. Let the main loop record the collision.
             self._track_stop.set()
             self._track_thread.join()
             self._track_thread = None
@@ -367,7 +367,7 @@ class AirSimDirectBackend(AirVLNBackend):
         }
 
     def hold_at_goal(self, target, radius_m, duration_s, *, top_z=None):
-        """用 AirSim 定点悬停并检查整个保持期间的目标误差。"""
+        """Hold position and measure target error throughout the hover interval."""
         self.stop_tracking()
         before = self.client.simGetCollisionInfo(vehicle_name=self.vehicle_name)
         self.client.hoverAsync(vehicle_name=self.vehicle_name).get()
@@ -396,7 +396,7 @@ class AirSimDirectBackend(AirVLNBackend):
             time.sleep(min(0.2, max(0.0, duration_s - elapsed)))
 
     def _move_velocity(self, target, check_collision=True, timeout_s=None):
-        """每0.2秒按真实位姿修正速度；保留碰撞检查、超时和短步限制。"""
+        """Correct velocity every 0.2 s with the existing collision, timeout and step checks."""
         xyz = np.asarray(target.position, dtype=float)
         before = self.client.simGetCollisionInfo(vehicle_name=self.vehicle_name)
         collision = before
@@ -417,7 +417,7 @@ class AirSimDirectBackend(AirVLNBackend):
                 self.client.moveByVelocityAsync(*map(float, velocity), .2,
                     vehicle_name=self.vehicle_name).get()
         finally:
-            # 零速度使无人机停住，避免继续执行最后一条速度指令。
+            # Clear the previous velocity command.
             self.client.moveByVelocityAsync(0, 0, 0, .5, vehicle_name=self.vehicle_name).get()
         actual = self._pose_state()
         moved = float(np.linalg.norm(np.asarray(actual.position) - xyz)) <= tolerance
@@ -444,8 +444,8 @@ class AirSimDirectBackend(AirVLNBackend):
                         cancel()
                     self.client.hoverAsync(vehicle_name=self.vehicle_name).get()
                 except Exception as exc:
-                    warnings.warn(f"停止末尾控制指令失败：{exc}")
-                print("结束导航，正在尝试降落……", flush=True)
+                    warnings.warn(f"Could not stop the last control command: {exc}")
+                print("Navigation ended. Attempting to land...", flush=True)
                 self.client.landAsync(timeout_sec=20, vehicle_name=self.vehicle_name).get()
                 state = self.client.getMultirotorState(vehicle_name=self.vehicle_name)
                 if state.landed_state == self.airsim.LandedState.Landed:
@@ -453,34 +453,34 @@ class AirSimDirectBackend(AirVLNBackend):
                     self.client.enableApiControl(False, vehicle_name=self.vehicle_name)
                     self._control = False
                 elif self.cfg.get("reset_after_experiment"):
-                    print("模拟器未确认落地，将复位本次实验场景。", flush=True)
+                    print("The simulator did not confirm landing. Resetting the experiment scene.", flush=True)
                 else:
-                    raise RuntimeError("尚未确认落地，没有强行锁定电机")
+                    raise RuntimeError("Landing was not confirmed. Motors have not been forcibly disarmed.")
         except Exception as exc:
-            warnings.warn(f"收尾失败，请保持场景运行并检查无人机：{exc}")
+            warnings.warn(f"Cleanup failed. Leave the simulator running and check the vehicle. {exc}")
         finally:
-            # CityEnviron 旧版 SimpleFlight 触地后仍可能报告 Flying，导致下一题无法接管。
-            # 仅专用实验配置在终点评测、尝试降落之后复位，纯观测和摆放起点不能复位。
+            # Legacy SimpleFlight can still report Flying after touchdown in CityEnviron.
+            # Reset only after evaluation and the landing attempt in the dedicated experiment profile.
             try:
                 try:
                     self.restore_camera()
                     if self.cfg.get("reset_after_experiment") and had_control:
                         self.client.reset()
                         self._control = False
-                        print("CityEnviron 已复位，下一趟可直接选题。", flush=True)
+                        print("CityEnviron has reset. You can select the next task.", flush=True)
                 finally:
                     self.client.client.close()
             except Exception as exc:
-                warnings.warn(f"关闭客户端连接失败：{exc}")
+                warnings.warn(f"Could not close the client connection: {exc}")
             self.client = None
 
 
 
 def create_backend(cfg):
-    """两套直连场景使用同一个类；ue保留为旧配置的兼容别名。"""
+    """Use one direct backend for both scenes, accepting ue as a legacy alias."""
     kind = cfg.get("backend", "airvln")
     if kind in {"direct", "ue"}:
         return AirSimDirectBackend(cfg)
     if kind == "airvln":
         return AirVLNBackend(cfg)
-    raise ValueError(f"未知仿真后端：{kind}")
+    raise ValueError(f"Unknown simulator backend: {kind}")

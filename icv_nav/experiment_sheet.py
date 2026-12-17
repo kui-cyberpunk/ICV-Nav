@@ -33,11 +33,11 @@ def select_task(text, scene_name=None):
         tasks = city_tasks()
         key = text.strip().zfill(2)
         while key not in tasks:
-            key = input("请按 CityEnviron 任务表输入编号 01–12：").strip().zfill(2)
+            key = input("Enter a CityEnviron task number (01-12): ").strip().zfill(2)
         task = tasks[key]
-        print(f"CityEnviron 任务 {key}（起点 {task['start']}，Yaw {task['yaw']:g}°）：{task['cmd']}")
+        print(f"CityEnviron task {key} (start {task['start']}, yaw {task['yaw']:g} deg) | {task['cmd']}")
         return task["cmd"], key
-    catalog = PROJECT_ROOT / "data/DowntownWest_20条导航任务_V4.md"
+    catalog = PROJECT_ROOT / "data/downtownwest_v4.md"
     rows = catalog.read_text(encoding="utf-8-sig").splitlines()
     tasks = {}
     for row in rows:
@@ -46,15 +46,15 @@ def select_task(text, scene_name=None):
             tasks[cells[0]] = cells[3]
     key = text.strip().zfill(2)
     if key in tasks:
-        print(f"V4 实验任务 {key}：{tasks[key]}")
+        print(f"DowntownWest V4 task {key} | {tasks[key]}")
         return tasks[key], key
-    normalize = lambda s: s.strip().rstrip("。.!！").strip()
+    normalize = lambda s: s.strip().rstrip(".!").strip()
     matches = [key for key, command in tasks.items() if normalize(command) == normalize(text)]
     if len(matches) == 1:
         return text, matches[0]
     if matches:
         while True:
-            key = input(f"这条指令对应多个起点，请输入任务编号（{' / '.join(matches)}）：").strip().zfill(2)
+            key = input(f"Multiple starts match. Enter a task number ({' / '.join(matches)}): ").strip().zfill(2)
             if key in matches:
                 return text, key
     return text, None

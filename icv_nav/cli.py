@@ -1,4 +1,4 @@
-# 命令行入口：DowntownWest V4 与 CityEnviron 实验。
+"""Run DowntownWest V4 and CityEnviron navigation from the command line."""
 from __future__ import annotations
 
 import argparse
@@ -18,25 +18,24 @@ from .loop import run_instruction, run_flight_session
 from .ego_planner_client import EGOPlannerClient
 
 
-# 程序入口。组织配置、执行和退出码，具体流程见下方代码。
 def main() -> int:
-    parser = argparse.ArgumentParser(description="无人机闭环导航：DowntownWest V4 和 CityEnviron")
+    parser = argparse.ArgumentParser(description="ICV-Nav aerial navigation in DowntownWest and CityEnviron")
     sub = parser.add_subparsers(dest="command", required=True)
     interactive = sub.add_parser(
         "interactive",
-        help="输入自然语言路线，让仿真无人机按闭环执行",
+        help="Fly an instruction in the simulator",
     )
-    interactive.add_argument("--scene-id", type=int, default=11, help="场景编号，默认 11")
+    interactive.add_argument("--scene-id", type=int, default=11, help="Scene ID (default 11)")
     interactive.add_argument(
         "--max-steps",
         type=int,
         default=None,
-        help="最多导航轮数，省略时读取配置",
+        help="Maximum navigation rounds (defaults to the value in the profile)",
     )
-    interactive.add_argument("--config", type=Path, default=None, help="可选 YAML 配置文件路径")
+    interactive.add_argument("--config", type=Path, default=None, help="YAML profile path")
 
-    check = sub.add_parser("check", help="只检查连接、RGB-D和位姿，不飞行、不调用模型")
-    check.add_argument("--config", type=Path, required=True, help="仿真连接配置")
+    check = sub.add_parser("check", help="Inspect the connection, RGB-D and pose without flying or calling a model")
+    check.add_argument("--config", type=Path, required=True, help="Simulator YAML profile")
 
     args = parser.parse_args()
     cfg = load_config(args.config)
@@ -54,11 +53,11 @@ def main() -> int:
             Image.fromarray(obs.rgb).save(out / "rgb.png")
             np.save(out / "depth_m.npy", obs.depth_m)
             valid = obs.depth_m[np.isfinite(obs.depth_m) & (obs.depth_m > 0)]
-            # 数组尺寸正确不代表能用于导航：纯黑图像不能当作正常取图。
+            # A correctly sized but black frame is unusable.
             rgb_black = bool(np.max(obs.rgb) == 0)
             observation_usable = not rgb_black and valid.size > 0
-            print(f"连接成功：RGB={obs.rgb.shape}，深度={obs.depth_m.shape}")
-            print(f"位姿：{obs.pose.as_dict()}")
+            print(f"Connected. RGB shape {obs.rgb.shape}, depth shape {obs.depth_m.shape}")
+            print(f"Pose {obs.pose.as_dict()}")
             info = {"connection": getattr(backend, "connection_info", {}),
                     "rgb_shape": list(obs.rgb.shape), "depth_shape": list(obs.depth_m.shape),
                     "pose": obs.pose.as_dict(), "model_calls": 0, "flight_commands": 0,
@@ -69,16 +68,16 @@ def main() -> int:
                     "depth_min_m": float(valid.min()) if valid.size else None,
                     "depth_max_m": float(valid.max()) if valid.size else None}
             (out / "check.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
-            print("环境：", info["connection"].get("profile", cfg["simulator"].get("name")),
-                  "；客户端：", info["connection"].get("client_module", "airsim"))
-            print(f"有效正深度比例：{valid.size / obs.depth_m.size:.1%}")
-            print(f"结果保存在：{out}；未起飞，未调用模型。")
+            print("Scene", info["connection"].get("profile", cfg["simulator"].get("name")),
+                        "| Client", info["connection"].get("client_module", "airsim"))
+            print(f"Valid positive depth pixels {valid.size / obs.depth_m.size:.1%}")
+            print(f"Saved the camera check to {out}. No flight commands or model calls were made.")
             if not observation_usable:
-                print("观测未通过：RGB纯黑或没有有效深度；连接正常不等于图像正常。", file=sys.stderr)
+                print("Camera check failed. RGB is black or no valid depth pixels were returned.", file=sys.stderr)
                 return 2
             return 0
         except Exception as exc:
-            print(f"观测检查失败：{exc}", file=sys.stderr)
+            print(f"Observation check failed: {exc}", file=sys.stderr)
             return 2
         finally:
             backend.close()
@@ -87,7 +86,7 @@ def main() -> int:
         if args.max_steps is None:
             args.max_steps = int(cfg.get("run", {}).get("max_steps", 5))
         if args.max_steps < 1:
-            print("最大步数必须至少为 1。", file=sys.stderr)
+            print("Use at least one navigation round.", file=sys.stderr)
             return 2
         ego_client = None
         ego_pool = None
@@ -109,10 +108,10 @@ def main() -> int:
                 log.flush()
 
         session_event("session_started", status=session_status, config_path=str(args.config) if args.config else None)
-        print(f"本次交互会话记录：{session_log_path}", flush=True)
+        print(f"Session log {session_log_path}", flush=True)
         try:
             if cfg.get("planner", {}).get("backend") == "ego":
-                print("正在后台连接 EGO-Planner，可以直接输入指令并确认。", flush=True)
+                print("Connecting to EGO-Planner in the background. You can enter and confirm the route now.", flush=True)
                 session_event("ego_connect_started")
                 ego_client = EGOPlannerClient(cfg["planner"])
                 cancel_connect = Event()
@@ -131,65 +130,65 @@ def main() -> int:
             session_event("waiting_for_instruction")
             try:
                 if city_experiment:
-                    prompt = "请输入 CityEnviron 实验任务编号 01–12："
+                    prompt = "Enter a CityEnviron task number (01-12): "
                 elif sheet_stage == "formal":
-                    prompt = "请输入实验任务编号 01–20，或粘贴路线指令："
+                    prompt = "Enter a DowntownWest task number (01-20) or a route instruction: "
                 else:
-                    prompt = "请输入无人机路线指令："
+                    prompt = "Enter a route instruction: "
                 instruction = input(prompt).strip()
                 instruction, sheet_task = select_task(instruction, scene_name)
             except (EOFError, KeyboardInterrupt):
                 session_status = "cancelled"
                 session_event("instruction_input_cancelled", status=session_status)
-                print("\n已取消。")
+                print("\nCancelled.")
                 return 0
             if not instruction:
                 session_status = "cancelled"
                 session_event("empty_instruction", status=session_status)
-                print("路线指令不能为空。")
+                print("Enter a nonempty route instruction.")
                 return 2
             if sheet_task:
                 cfg = dict(cfg, sheet_task=sheet_task)
             session_event("instruction_received", instruction=instruction, sheet_task=sheet_task,
                           experiment_stage=sheet_stage)
             if ego_pool is not None and ego_ready.done():
-                ego_ready.result()  # 已经连接失败时，不再询问是否起飞。
+                ego_ready.result()  # Surface connection errors before asking for takeoff confirmation.
 
             env_values = dotenv_values(PROJECT_ROOT / ".env")
             model_name = (
                 cfg.get("vlm", {}).get("model")
                 or os.getenv("VLN_MODEL")
                 or env_values.get("VLN_MODEL")
-                or "qwen3.8-flash（默认值）"
+                or "qwen3.8-flash (default)"
             )
             visual_calls = 2 if cfg.get("navigation", {}).get("directional_search") else 1
             call_limit = min(args.max_steps * visual_calls + 1, int(cfg.get("vlm",{}).get("max_requests",args.max_steps+1)))
-            scene_label = cfg["simulator"].get("name") or f"场景{args.scene_id}"
-            print(f"环境：{scene_label}；模型：{model_name}")
+            scene_label = cfg["simulator"].get("name") or f"Scene {args.scene_id}"
+            print(f"Scene {scene_label} | Model {model_name}")
             print(
-                f"本次最多执行 {args.max_steps} 轮导航（EGO 粗飞避障计入同一轮）；"
-                f"最多 {call_limit} 次模型请求（含路线拆解；命中文本缓存或保持目标时更少；不自动重试）。"
+                f"Up to {args.max_steps} navigation rounds. EGO obstacle avoidance stays in the current round. "
+                f"Up to {call_limit} model requests including route planning, with no automatic retries."
             )
 
             simulator_cfg = cfg["simulator"]
             if city_experiment:
-                print("确认后将自动设置并核对本题的仿真起点和朝向。")
+                print("After confirmation, the simulator will set and check the task start position and heading.")
             if simulator_cfg.get("takeoff_before_planning"):
                 height = float(simulator_cfg.get("takeoff_height_m", 2))
-                prompt = f"是否现在起飞到起点上方至少 {height:g} 米并悬停，然后开始导航？同意模型 API 用量请输入 y 或 是 [y/N] "
+                prompt = f"Take off, hover at least {height:g} m above the start and begin navigation? Accept model API charges [y/N] "
             else:
-                prompt = "确认开始并允许模型 API 产生用量？输入 y 继续，其它输入取消：[y/N] "
+                prompt = "Start navigation and accept model API charges? [y/N] "
             session_event("waiting_for_start_confirmation")
             answer = input(prompt)
-            if answer.strip().lower() not in {"y", "yes", "是"}:
+            if answer.strip().lower() not in {"y", "yes"}:
                 session_status = "cancelled"
                 session_event("start_cancelled", status=session_status)
-                print("已取消；没有发送模型请求。")
+                print("Cancelled without sending any model requests.")
                 return 0
 
             if ego_pool is not None:
                 if not ego_ready.done():
-                    print("已确认，正在等待 EGO-Planner 连接完成……", flush=True)
+                    print("Confirmed. Waiting for EGO-Planner to connect...", flush=True)
                 ego_ready.result()
 
             if city_experiment:
@@ -216,13 +215,13 @@ def main() -> int:
         except KeyboardInterrupt:
             session_status = "interrupted"
             session_event("session_interrupted", status=session_status)
-            print("交互会话被中断；已保存当前进度记录。", file=sys.stderr, flush=True)
+            print("Session interrupted. Progress was saved.", file=sys.stderr, flush=True)
             return 130
         except Exception as exc:
             session_status = "failed"
             session_event("session_failed", status=session_status,
                           error_type=type(exc).__name__, error=str(exc))
-            print(f"交互导航已停止，原因为 {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"Navigation stopped with {type(exc).__name__}: {exc}", file=sys.stderr)
             return 2
         finally:
             if ego_pool is not None:
@@ -237,7 +236,7 @@ def main() -> int:
                                   error_type=type(exc).__name__, error=str(exc))
             session_event("session_process_exit", status=session_status)
         if output:
-            print(f"交互导航记录已保存到 {output}")
+            print(f"Saved navigation log to {output}")
         return 0
 
 if __name__ == "__main__":

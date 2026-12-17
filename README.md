@@ -34,13 +34,18 @@ The [navigation loop](icv_nav/loop.py) coordinates three decisions. The [planner
 
 ## Demonstration
 
-Try the first two [DowntownWest tasks](data/DowntownWest_20条导航任务_V4.md). Both start at the same intersection with the same camera heading. Only the requested streetlight changes.
+Each pair below starts with the same view. The DowntownWest pair changes which light to approach. The CityEnviron pair keeps the fountain fixed and changes where the drone should stop.
 
-> **01** — Fly near the first streetlight straight ahead, counting from the takeoff point.
->
-> **02** — Fly near the second streetlight in the same direction.
+| Scene | Task | Instruction |
+| --- | --- | --- |
+| [DowntownWest V4](data/downtownwest_v4.md) | 01 | Fly to the first streetlight straight ahead, counting from the takeoff point, and stop nearby. |
+| DowntownWest V4 | 02 | Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby. |
+| [CityEnviron](configs/cityenviron_tasks.json) | 09 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop nearby. |
+| CityEnviron | 10 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop within 5 m horizontally. |
 
-Reset the start pose before each flight. Watch which light the drone approaches as the nearer one leaves the frame. For a local demonstration without a simulator, run this Python example after installation. It uses two synthetic candidates. The farther light is closer to the center of the image.
+### Try object selection offline
+
+After [installation](#installation), run this example in Python. The farther light is closer to the image center. Both candidates are synthetic.
 
 ```python
 from icv_nav.instance_selection import rank_projected_candidates
@@ -49,12 +54,12 @@ lights = [
     dict(name="near", distance_m=18, bearing_error_deg=9),
     dict(name="far", distance_m=32, bearing_error_deg=2),
 ]
-for phrase in ("第一盏路灯", "第二盏路灯"):
+for phrase in ("first streetlight", "second streetlight"):
     target = rank_projected_candidates(lights, phrase)[0]
     print(phrase, target["name"])
 ```
 
-Changing “first” to “second” switches the selected light from `near` to `far`. The public task prompts use Chinese. The examples above translate the two prompts.
+The first instruction selects `near` and the second selects `far`. To run both flight examples, follow the [DowntownWest](#fly-in-downtownwest) and [CityEnviron](#fly-in-cityenviron) instructions below.
 
 ## Requirements
 
@@ -76,7 +81,7 @@ python -m pip install -e . -r requirements.txt pytest
 
 ## Configuration
 
-Skip this section for the local example and unit tests. For a flight, copy [the environment template](.env.example) to `.env` and set `VLN_MODEL`, `OPENAI_BASE_URL` and either `DASHSCOPE_API_KEY` or `OPENAI_API_KEY`. Keep the key local. Confirming a flight can incur API charges.
+Skip this section for the local example and the simulator-free test subset. For a flight, copy [the environment template](.env.example) to `.env` and set `VLN_MODEL`, `OPENAI_BASE_URL` and either `DASHSCOPE_API_KEY` or `OPENAI_API_KEY`. Keep the key local. Confirming a flight can incur API charges.
 
 | Scene | Client | Flight profile | Setup |
 | --- | --- | --- | --- |
@@ -91,6 +96,8 @@ Build the [ROS bridge](ros/README.md) in the planner workspace. The client start
 
 ### Test locally
 
+The [test suite](tests/) checks instruction parsing, target selection, navigation decisions and postflight evaluation with simulated inputs. No live model request is needed.
+
 ```powershell
 python -m pytest -q --ignore=tests/test_direct_backend.py
 python -m icv_nav --help
@@ -100,24 +107,33 @@ For the full suite, point [ue.yaml](configs/ue.yaml) and [cityenviron.yaml](conf
 
 ### Fly in DowntownWest
 
-1. For the streetlight example, set Unreal's Player Start to `(-22500, -4000, 138)` cm, yaw `120°`, roll and pitch `0°`. Press **Play**.
-2. Run the camera check below. It saves `rgb.png`, `depth_m.npy` and `check.json` without flying or calling the model.
-3. Start the launcher, select `D`, enter `01` and confirm with `y`. Reset the scene and repeat with `02` to change the target.
+Use the [DowntownWest task list](data/downtownwest_v4.md) to set the start pose before each run. For tasks `01` and `02`, set Unreal's Player Start to `(-22500, -4000, 138)` cm, yaw `120°`, roll and pitch `0°`. Press **Play**.
+
+Run the camera check first. It saves `rgb.png`, `depth_m.npy` and `check.json` without flying or calling the model. Then start the experiment launcher.
 
 ```powershell
 python -m icv_nav check --config configs/ue_ego.yaml
 .\scripts\run_downtownwest.bat
 ```
 
+Select `D`, enter `01` and confirm with `y`. Reset the scene to the same pose and repeat with `02`. The launcher accepts a task number or a matching English instruction.
+
 ### Fly in CityEnviron
 
-Stop the other simulator, launch CityEnviron and wait for the scene to load before running the camera check. Select `A` or `D` and a [task number](configs/cityenviron_tasks.json). The runner sets the start pose and heading after confirmation.
+Stop the other simulator. Start the packaged scene and wait for the map to load.
 
 ```powershell
 .\scripts\open_cityenviron.bat
+```
+
+Check the camera and start the CityEnviron launcher.
+
+```powershell
 python -m icv_nav check --config configs/cityenviron_ego.yaml
 .\scripts\run_cityenviron.bat
 ```
+
+Select `D`, enter `09` and confirm with `y`. The runner sets the starting pose and heading for the chosen [task number](configs/cityenviron_tasks.json). Run the launcher again with `10` to request the tighter stopping radius. CityEnviron accepts task numbers `01` through `12`.
 
 ## Evaluation
 
@@ -125,13 +141,20 @@ DowntownWest supports `A` (single candidate), `B` (candidate ranking), `C` (memo
 
 For each numbered task, the runner writes a JSON flight log under `runs/ue/` or `runs/cityenviron/`. The companion `.evidence/` directory contains `selection.json` and `evaluation.json`. The evaluator uses the annotated target after the flight. The navigation model receives the instruction without the target's actor ID or ground-truth coordinates.
 
-To print the evaluation for one of your own flights, replace the example path below with its JSON log. The evaluator reuses `selection.json` if present.
+Choose the command for your scene and replace the example path with the JSON log from your flight. The evaluator reuses `selection.json` if present.
 
 ```powershell
 python -X utf8 scripts/experiment_row.py "runs/ue/your_flight.json"
+python -X utf8 scripts/experiment_row.py "runs/cityenviron/your_flight.json"
 ```
 
-Count a joint pass when the final target is verified as correct (`last` is `对`), horizontal endpoint error satisfies `error_m <= radius`, and `collisions` is zero. Keep unverified identities (`未核实`) separate from confirmed matches. The `reported` field records whether the controller declared completion.
+A joint pass requires all three conditions.
+
+- `last` is `correct`. The other identity labels are `incorrect` and `unverified`.
+- `error_m <= radius`. The default horizontal radius is 10 m for “nearby” and 5 m for the explicit close-range tasks.
+- `collisions` is zero.
+
+The `reported` field records the controller's own completion decision separately.
 
 ## Acknowledgements
 

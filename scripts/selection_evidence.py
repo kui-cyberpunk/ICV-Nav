@@ -39,7 +39,7 @@ def annotate(step, output):
 
 
 def match_instance(actors, xyz, category):
-    """仅用于飞行后的评测。保留全部重叠项；树冠包围盒常覆盖树下的物件。"""
+    """Keep all overlaps for postflight evaluation. Canopy bounds can cover objects below."""
     hits = [label for label, actor in actors.items()
             if all(abs(value - float(actor[axis])) <= float(actor["e"+axis])
                    for axis, value in zip("xyz", xyz))]

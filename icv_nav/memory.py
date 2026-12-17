@@ -1,4 +1,4 @@
-# 在线空间记忆。由深度采样更新 XY 占据网格，并记录已确认地标和路线连接关系。
+"""Build a local XY occupancy grid and connect confirmed landmarks along the route."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -10,11 +10,9 @@ from .geometry import depth_cloud_world, distance
 from .types import Observation
 
 
-# 占据网格、地标图和近期轨迹组成的在线记忆。
 class MultiScaleMemory:
-    """占据网格、地标图和近期轨迹组成的在线记忆。"""
+    """Store observed surfaces, a landmark graph and the recent trajectory."""
 
-    # 保存配置并初始化当前对象的状态，供后续方法使用。
     def __init__(self, cfg: dict[str, Any]):
         self.resolution_m = float(cfg.get("grid_resolution_m", 2.0))
         self.stride = int(cfg.get("pointcloud_stride", 24))
@@ -29,7 +27,7 @@ class MultiScaleMemory:
         self.trajectory: list[list[float]] = []
         self.pointcloud_samples = 0
 
-    # 用当前观测更新轨迹、深度采样和占据网格；容量不足时移除最久未观测的网格。
+    # Update map cells from the current view and record the pose.
     def update(self, observation: Observation) -> None:
         self.observations += 1
         self.step += 1
@@ -37,7 +35,7 @@ class MultiScaleMemory:
         self.trajectory.append(pos)
         if len(self.trajectory) > 5000:
             self.trajectory = self.trajectory[-5000:]
-        # 从深度图稀疏采样点云，得到当前可见表面的世界坐标。
+        # Project sparse depth samples into world coordinates.
         points = depth_cloud_world(
             observation.depth_m,
             observation.camera_position,
@@ -47,7 +45,7 @@ class MultiScaleMemory:
             max_depth_m=self.max_depth_m,
         )
         self.pointcloud_samples += int(len(points))
-        # 将三维表面点投影到 XY 网格，统计高度范围和命中次数。
+        # Accumulate the NED height range and hit count in each horizontal cell.
         for p in points:
             ix = math.floor(float(p[0]) / self.resolution_m)
             iy = math.floor(float(p[1]) / self.resolution_m)
@@ -55,7 +53,7 @@ class MultiScaleMemory:
             row = self.cells.get(key)
             if row is None:
                 if len(self.cells) >= self.max_cells:
-                    # 达到容量上限时移除最久未更新的网格，为新区域留出空间。
+                    # Evict the least recently observed cell when the grid is full.
                     oldest = min(self.cells, key=lambda k: self.cells[k]["last_step"])
                     self.cells.pop(oldest, None)
                 row = {"ix": ix, "iy": iy, "hits": 0, "z_min": float(p[2]), "z_max": float(p[2]), "last_step": self.step}
@@ -65,7 +63,7 @@ class MultiScaleMemory:
             row["z_max"] = max(row["z_max"], float(p[2]))
             row["last_step"] = self.step
 
-    # 记录已确认的地标，并将它与上一个地标连接，保存路线顺序。
+    # Connect each new landmark to its predecessor in route order.
     def add_confirmed_landmark(self, label: str, position, subgoal_index: int) -> str:
         clean = str(label).strip()[:160] or f"subgoal_{subgoal_index + 1}"
         node_id = f"L{len(self.landmarks) + 1:04d}"
@@ -76,7 +74,7 @@ class MultiScaleMemory:
             self.edges.append([self.landmarks[-2]["id"], node_id])
         return node_id
 
-    # 筛选当前位置附近的占据网格和地标，限制摘要大小后交给高层模型。
+    # Bound the spatial summary sent to the visual planner.
     def summary(self, current_position, radius_m: float = 80.0) -> dict[str, Any]:
         current = np.asarray(current_position, dtype=np.float64)
         local_cells = []
@@ -86,13 +84,13 @@ class MultiScaleMemory:
             if np.linalg.norm(center[:2] - current[:2]) <= radius_m:
                 local_cells.append({"xy_cell": [row["ix"], row["iy"]], "hits": row["hits"],
                                     "z_range": [round(row["z_min"], 1), round(row["z_max"], 1)]})
-        # 优先保留离当前位置近的地标，控制模型输入长度。
+        # Give priority to nearby landmarks.
         local_landmarks = sorted(
             self.landmarks,
             key=lambda n: distance(n["position"][:2], current[:2]),
         )[:12]
         return {
-            "coordinate_frame": "AirSim NED（北、东、下），网格是 XY 平面的粗粒度占据投影",
+            "coordinate_frame": "AirSim NED (north, east, down) with coarse XY occupancy cells",
             "grid_resolution_m": self.resolution_m,
             "observations": self.observations,
             "known_occupied_xy_cells": len(self.cells),
@@ -102,7 +100,6 @@ class MultiScaleMemory:
             "recent_positions": self.trajectory[-8:],
         }
 
-    # 转换为可写入 JSON 的字典，供结果记录或模块通信使用。
     def as_dict(self) -> dict[str, Any]:
         return {
             "coordinate_frame": "AirSim NED",

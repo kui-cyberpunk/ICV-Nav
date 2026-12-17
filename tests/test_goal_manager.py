@@ -1,4 +1,4 @@
-"""纯合成几何测试，不连接仿真、不访问模型；不代表真实树顶导航成功率。"""
+"""Test goal geometry with synthetic data independently of the model and simulator."""
 import unittest
 from dataclasses import replace
 import numpy as np
@@ -16,7 +16,7 @@ def observation(position=(0,0,0), depth=10):
 
 def decision(**kw):
     args=dict(u_norm=.5,v_norm=.5,lookahead_m=6,subgoal_reached=False,
-              finished=False,landmark_label='树',confidence=.9,reason='测试替身')
+              finished=False,landmark_label='tree',confidence=.9,reason='test double')
     args.update(kw)
     return WaypointDecision(**args)
 
@@ -31,7 +31,7 @@ class GoalTests(unittest.TestCase):
 
     def test_world_goal_does_not_follow_drone_or_reuse_pixel(self):
         g=GoalManager()
-        locked=g.acquire(observation(),decision(),Subgoal('道路'),0,0)
+        locked=g.acquire(observation(),decision(),Subgoal('road'),0,0)
         moved=observation((2,0,0))
         self.assertEqual(g.reuse(moved,0,1).position,locked.position)
         self.assertIsNone(g.reuse(moved,1,1))
@@ -40,7 +40,7 @@ class GoalTests(unittest.TestCase):
 
     def test_top_plus_five_metres_uses_ned_and_rejects_clipped_top(self):
         g=GoalManager()
-        sub=Subgoal('第一棵树',goal_type='above_object',clearance_m=5)
+        sub=Subgoal('first tree',goal_type='above_object',clearance_m=5)
         grounding=dict(target_visible=True,top_visible=True,bbox_norm=[.2,.2,.8,.8],anchor_uv=[.5,.22])
         d=decision(grounding=grounding)
         goal=g.acquire(observation(),d,sub,0,0)
@@ -48,13 +48,13 @@ class GoalTests(unittest.TestCase):
         self.assertAlmostEqual(goal.position[2],goal.anchor_position[2]-5)
         bad=dict(grounding,bbox_norm=[.2,0,.8,.8])
         self.assertIsNone(g.acquire(observation(),decision(grounding=bad),sub,0,1))
-        self.assertIn('截断',g.last_reason)
+        self.assertIn('truncated',g.last_reason)
         self.assertIsNone(g.acquire(observation(depth=4000),d,sub,0,1))
-        self.assertIn('深度不足',g.last_reason)
+        self.assertIn('insufficient depth',g.last_reason)
 
     def test_inside_radius_below_confirmed_crown_is_insufficient(self):
         manager = GoalManager()
-        sub = Subgoal("树顶上方", goal_type="above_object")
+        sub = Subgoal("above the treetop", goal_type="above_object")
         grounding = dict(target_visible=True, top_visible=True,
                          bbox_norm=[.2,.2,.8,.8], anchor_uv=[.5,.22])
         goal = manager.acquire(observation(), decision(grounding=grounding), sub, 0, 0)
@@ -74,7 +74,7 @@ class GoalTests(unittest.TestCase):
 
     def test_refresh_does_not_silently_switch_object(self):
         g=GoalManager()
-        sub=Subgoal('树',goal_type='above_object',clearance_m=5)
+        sub=Subgoal('tree',goal_type='above_object',clearance_m=5)
         d=decision(grounding=dict(target_visible=True,top_visible=True,bbox_norm=[.2,.2,.8,.8],anchor_uv=[.5,.22]))
         first=g.acquire(observation(),d,sub,0,0)
         self.assertIsNone(g.acquire(observation(depth=30),d,sub,0,3))

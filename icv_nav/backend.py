@@ -1,4 +1,4 @@
-# 仿真接口。负责打开场景、采集彩色图和深度图、读取位姿及执行一个短位姿步。
+"""AirVLN scene access, RGB-D capture and pose updates."""
 from __future__ import annotations
 
 from typing import Any
@@ -9,11 +9,9 @@ import numpy as np
 from .types import Observation, PoseState
 
 
-# AirVLN 仿真连接器。
 class AirVLNBackend:
-    """AirVLN 仿真连接器。"""
+    """Manage an AirVLN scene and its AirSim RPC client."""
 
-    # 保存配置并初始化当前对象的状态，供后续方法使用。
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
         self.server_host = str(cfg.get("server_host", "127.0.0.1"))
@@ -27,35 +25,33 @@ class AirVLNBackend:
         self.airvl_city = None
         self._last_rgb = np.empty((0, 0, 3), dtype=np.uint8)
 
-    # 先连接管理端口 30000，请求启动场景，再连接返回的 AirSim 端口（通常为 30001）。
+    # The manager returns the AirSim port after starting the requested scene.
     def open(self) -> None:
         try:
             import airsim
             import msgpackrpc
         except ImportError as exc:
-            raise RuntimeError("缺少 AirSim/msgpackrpc 客户端，请执行 scripts/setup_wsl.sh") from exc
+            raise RuntimeError("Install the AirSim and msgpackrpc clients before starting AirVLN.") from exc
         self.airsim = airsim
         try:
-            # 连接管理服务，管理服务负责启动打包场景。
             self.rpc = msgpackrpc.Client(
                 msgpackrpc.Address(self.server_host, self.server_port), timeout=180
             )
             if not self.rpc.call("ping"):
-                raise RuntimeError("AirVLN 管理服务连通性检查失败")
-            # 请求打开指定场景，返回值包含成功标志以及场景 IP 和端口。
+                raise RuntimeError("The AirVLN scene manager failed its connection check.")
             opened = self.rpc.call("reopen_scenes", self.server_host, [self.scene_id])
         except Exception as exc:
             raise RuntimeError(
-                f"无法打开 AirVLN 场景 {self.scene_id}；请先启动仿真服务。"
-                f"详细原因为 {type(exc).__name__}: {exc}"
+                f"Could not open AirVLN scene {self.scene_id}. Start the simulator service first. "
+                f"{type(exc).__name__}: {exc}"
             ) from exc
         if not opened or not opened[0] or not opened[1] or not opened[1][1]:
-            raise RuntimeError(f"AirVLN 服务未能打开场景 {self.scene_id}: {opened}")
+            raise RuntimeError(f"AirVLN could not open scene {self.scene_id}: {opened}")
         ip = opened[1][0]
         if isinstance(ip, bytes):
             ip = ip.decode("utf-8")
         port = int(opened[1][1][0])
-        # 场景启动需要时间，在截止时间内轮询 TCP 端口。
+        # Wait for the scene to expose its RPC port.
         deadline = time.monotonic() + float(self.cfg.get("scene_connect_timeout_s", 90))
         last_error: OSError | None = None
         while time.monotonic() < deadline:
@@ -67,13 +63,13 @@ class AirVLNBackend:
                 time.sleep(1.0)
         else:
             raise RuntimeError(
-                f"AirVLN 场景 {self.scene_id} 未能打开 API 端口 {ip}:{port} "
-                f"，等待超时，最近一次错误为 {last_error}"
+                f"AirVLN scene {self.scene_id} timed out opening the API at {ip}:{port}. "
+                f"Last error: {last_error}"
             )
         self.client = airsim.VehicleClient(ip=ip, port=port, timeout_value=60)
         self.client.confirmConnection()
 
-    # 关闭场景和 RPC 客户端。清理错误会被忽略，避免掩盖原先的运行异常。
+    # Do not obscure the original exception with a cleanup failure.
     def close(self) -> None:
         if self.rpc is not None:
             try:
@@ -92,7 +88,6 @@ class AirVLNBackend:
                 pass
             self.client = None
 
-    # 把 AirSim 返回的位置和四元数转换成项目统一的 PoseState。
     def _pose_state(self, raw=None) -> PoseState:
         if raw is None:
             raw = self.client.simGetVehiclePose(vehicle_name=self.vehicle_name)
@@ -102,13 +97,12 @@ class AirVLNBackend:
             (float(q.x_val), float(q.y_val), float(q.z_val), float(q.w_val)),
         )
 
-    # 按数据集起点放置无人机，并等待场景稳定。起点放置允许穿过碰撞体。
+    # Dataset initialization allows placement across colliders.
     def reset(self, start_pose: PoseState) -> None:
         if self.client is None:
-            raise RuntimeError("AirVLN 仿真接口尚未连接")
+            raise RuntimeError("AirVLN is not connected.")
         p = self.airsim.Vector3r(*start_pose.position)
         q = self.airsim.Quaternionr(*start_pose.orientation)
-        # 将无人机放到任务规定的起点，这一步属于任务重置。
         self.client.simSetVehiclePose(self.airsim.Pose(p, q), ignore_collision=True,
                                       vehicle_name=self.vehicle_name)
         time.sleep(float(self.cfg.get("reset_settle_s", 0.25)))
@@ -127,7 +121,7 @@ class AirVLNBackend:
             elif rgb_raw.size == h * w * 3:
                 rgb = rgb_raw.reshape(h, w, 3).copy()
             else:
-                raise RuntimeError(f"RGB 数据长度 {rgb_raw.size} 与图像尺寸 {w}x{h} 不符")
+                raise RuntimeError(f"RGB length {rgb_raw.size} does not match image size {w}x{h}.")
             if self.cfg.get("scene_bgr", False):
                 rgb = rgb[:, :, ::-1].copy()
             self._last_rgb = rgb
@@ -144,35 +138,34 @@ class AirVLNBackend:
         pose = self._pose_state()
         return Observation(rgb, depth, pose, camera_position, camera_orientation, time.time(), rgb_fresh)
 
-    # 请求 RGB 和米制平面深度，整理数组、相机位姿和无人机位姿，返回 Observation。
+    # Capture RGB, metric planar depth and the camera and vehicle poses.
     def observe(self) -> Observation:
         if self.client is None:
-            raise RuntimeError("AirVLN 仿真接口尚未连接")
-        # Scene 请求彩色字节，DepthPlanar 请求浮点米制深度。
+            raise RuntimeError("AirVLN is not connected.")
+        # Scene returns color bytes and DepthPlanar returns floating-point meters.
         requests = [
             self.airsim.ImageRequest(self.camera_name, self.airsim.ImageType.Scene,
                                      pixels_as_float=False, compress=False),
             self.airsim.ImageRequest(self.camera_name, self.airsim.ImageType.DepthPlanar,
                                      pixels_as_float=True, compress=False),
         ]
-        # 等待仿真渲染返回彩色图和深度图。
         try:
             responses = self.client.simGetImages(requests, vehicle_name=self.vehicle_name)
         except Exception as exc:
             raise RuntimeError(
-                "AirSim 已连接，但彩色图/深度图请求失败；场景可能在图像渲染阶段卡住或退出。"
-                "请查看仿真窗口里的 [scene] 日志。"
-                f"底层错误：{type(exc).__name__}: {exc}"
+                "The AirSim RGB-D request failed. Rendering may have stalled or the scene may have exited. "
+                "Check the simulator [scene] log. "
+                f"{type(exc).__name__}: {exc}"
             ) from exc
         if len(responses) != 2:
-            raise RuntimeError(f"AirVLN 返回了 {len(responses)} 张图像，预期为彩色图和深度图各一张")
+            raise RuntimeError(f"AirVLN returned {len(responses)} images. Expected one RGB and one depth image.")
         rgb_response, depth_response = responses
         return self._observation(depth_response, rgb_response)
 
-    # EGO 每个控制周期只需深度；RGB 留给需要模型识别的周期采集。
+    # Capture depth for EGO on every control cycle and RGB only for model calls.
     def observe_depth(self) -> Observation:
         if self.client is None:
-            raise RuntimeError("AirSim 仿真接口尚未连接")
+            raise RuntimeError("AirSim is not connected.")
         request = self.airsim.ImageRequest(
             self.camera_name, self.airsim.ImageType.DepthPlanar,
             pixels_as_float=True, compress=False,
@@ -181,19 +174,17 @@ class AirVLNBackend:
             responses = self.client.simGetImages([request], vehicle_name=self.vehicle_name)
         except Exception as exc:
             raise RuntimeError(
-                "AirSim 深度图请求失败；场景可能在图像渲染阶段卡住或退出。"
-                f"底层错误：{type(exc).__name__}: {exc}"
+                "The AirSim depth request failed. Rendering may have stalled or the scene may have exited. "
+                f"{type(exc).__name__}: {exc}"
             ) from exc
         if len(responses) != 1:
-            raise RuntimeError(f"AirSim 返回了 {len(responses)} 张深度图，预期为 1 张")
+            raise RuntimeError(f"AirSim returned {len(responses)} depth images. Expected one.")
         return self._observation(responses[0])
 
-    # 执行一个短位姿步。读取碰撞与实际位置，失败时回滚到执行前的位置。
     def move_one_setpoint(self, target: PoseState) -> tuple[bool, dict[str, Any]]:
-        """执行一个短位姿步。读取碰撞与实际位置，失败时回滚到执行前的位置。"""
+        """Check the new pose and restore the previous one if the move fails."""
         if self.client is None:
-            raise RuntimeError("AirVLN 仿真接口尚未连接")
-        # 保存执行前位姿，以便碰撞或未到位时回滚。
+            raise RuntimeError("AirVLN is not connected.")
         previous = self._pose_state()
         p = self.airsim.Vector3r(*target.position)
         q = self.airsim.Quaternionr(*target.orientation)

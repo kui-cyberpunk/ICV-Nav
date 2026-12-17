@@ -1,5 +1,5 @@
 <launch>
-  <!-- 本 launch 只启动规划器、轨迹服务器和 TCP 桥，不加载官方示例的 SO3 nodelet。 -->
+  <!-- Launch the planner, trajectory server and TCP bridge without the demo SO3 nodelet. -->
   <arg name="bridge_port" default="8765"/>
   <arg name="bridge_token"/>
   <arg name="bridge_bind_address" default="0.0.0.0"/>
@@ -47,7 +47,7 @@
     <arg name="flight_type" value="1"/>
   </include>
 
-  <!-- 城市场景以起飞点附近为局部 ENU 世界，给树冠目标保留足够的垂向空间。 -->
+  <!-- The local ENU frame is near takeoff. Leave room above the canopy. -->
   <param name="/ego_planner_node/grid_map/ground_height" value="-0.01"/>
   <param name="/ego_planner_node/grid_map/virtual_ceil_height" value="$(arg virtual_ceiling)"/>
   <param name="/ego_planner_node/grid_map/visualization_truncate_height" value="$(arg map_size_z)"/>

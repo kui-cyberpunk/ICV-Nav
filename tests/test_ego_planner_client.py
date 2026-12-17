@@ -1,4 +1,4 @@
-"""坐标变换检查；不启动 WSL、UE、模型 API 或飞行。"""
+"""Check coordinate transforms independently of the simulator and planner."""
 import unittest
 
 import numpy as np

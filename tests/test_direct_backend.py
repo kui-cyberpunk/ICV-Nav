@@ -1,4 +1,4 @@
-"""本机RPC协议测试：使用真实两种Python客户端，对接测试服务，不调用模型/真实仿真。"""
+"""Exercise both AirSim Python clients against a local RPC stub."""
 import multiprocessing as mp
 from pathlib import Path
 import socket
@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def serve(port, version):
     import msgpackrpc
     import msgpack
-    # C++仿真服务把图像编码为MessagePack bin；旧Python测试服务默认编码为str。
-    # 只在独立测试进程调整序列化，模拟真实服务的二进制响应。
+    # The C++ simulator encodes images as MessagePack binary. Older Python servers default to strings.
+    # Match the simulator's binary responses only in this isolated test process.
     original_packer = msgpack.Packer
     msgpack.Packer = lambda *a, **kw: original_packer(*a, **dict(kw, use_bin_type=True))
 
@@ -90,7 +90,7 @@ class DirectBackendTests(unittest.TestCase):
             try:
                 with socket.create_connection(('127.0.0.1',port),timeout=.1):break
             except OSError:time.sleep(.05)
-        else:raise RuntimeError('测试RPC服务未启动')
+        else:raise RuntimeError('The local RPC stub failed to start')
         cfg['port']=port
         self.backend=create_backend(cfg)
         self.addCleanup(self.stop, self.backend, self.process)
@@ -114,7 +114,7 @@ class DirectBackendTests(unittest.TestCase):
                 self.assertEqual(obs.depth_m[0,0],10.0)
                 self.assertEqual(backend.client.client.call('getTestCalls'),[])
                 self.stop()
-                # 清理项再次调用无副作用；避免覆盖下一次循环的实例。
+                # Remove the redundant cleanup before the next iteration replaces the client.
                 self._cleanups.pop()
 
     def test_physical_flight_lifecycle_and_collision_for_both_clients(self):
@@ -122,7 +122,7 @@ class DirectBackendTests(unittest.TestCase):
             with self.subTest(config=config):
                 b=self.start(config)
                 b.prepare_navigation()
-                # 历史地面接触不应使之后所有移动都被判碰撞。
+                # An earlier ground contact should not count as a collision on subsequent moves.
                 b.client.client.call('setTestCollision',1)
                 ok,info=b.move_one_setpoint(PoseState((.5,0,-2),(0,0,0,1)))
                 self.assertTrue(ok);self.assertFalse(info['collision'])
@@ -134,7 +134,7 @@ class DirectBackendTests(unittest.TestCase):
                     b.move_one_setpoint(PoseState((20,0,-2),(0,0,0,1)))
                 client=b.client
                 b.close()
-                # 用新连接核对落地后的释放与解锁次序。
+                # Use a new connection to check the order of landing, disarming and releasing control.
                 verifier=b.airsim.MultirotorClient(ip='127.0.0.1',port=b.cfg['port'],timeout_value=5)
                 calls=verifier.client.call('getTestCalls')
                 self.assertEqual(calls[-3:],[['land'],['arm',False],['control',False]])
@@ -145,7 +145,7 @@ class DirectBackendTests(unittest.TestCase):
         b=self.start('cityenviron.yaml')
         b.close()
         b.cfg['expected_settings_version']=2.0
-        with self.assertRaisesRegex(RuntimeError,'可能连错场景'):
+        with self.assertRaisesRegex(RuntimeError,'wrong scene'):
             b.open()
 
     def test_velocity_feedback_stops_on_collision_and_brakes(self):
@@ -166,7 +166,7 @@ class DirectBackendTests(unittest.TestCase):
         backend = self.start('ue.yaml')
         backend.cfg['takeoff_height_m'] = 5
         backend.client.client.call('setTestCollision', 2)
-        with self.assertRaisesRegex(RuntimeError, '起飞中发生新碰撞'):
+        with self.assertRaisesRegex(RuntimeError, 'collision during takeoff'):
             backend.prepare_navigation()
         self.assertLess(-backend._pose_state().position[2], 5)
         self.assertEqual(backend.client.client.call('getTestCalls')[-1], ['velocity',0,0,0,.5])
@@ -230,7 +230,7 @@ class DirectBackendTests(unittest.TestCase):
         b=self.start('ue.yaml')
         real=b.client.getSettingsString
         b.client.getSettingsString=lambda:'{}'
-        # 验证open的检查分支：使用现有端口和真实客户端，替换其配置响应。
+        # Exercise open() with a real client and a mocked settings response on the same port.
         original=b.airsim.MultirotorClient
         client=b.client
         with patch.object(b.airsim,'MultirotorClient',return_value=client):
@@ -253,9 +253,9 @@ class DirectBackendTests(unittest.TestCase):
 
         class PlannerStub:
             def __init__(self, *a, **kw): pass
-            def decompose(self, instruction): return [Subgoal('测试目标')], {'test_only':True}
+            def decompose(self, instruction): return [Subgoal('Test target')], {'test_only':True}
             def decide(self, **kw):
-                return WaypointDecision(.5,.5,.6,False,False,'',1,'测试替身：前进0.6米'), {'test_only':True,'matched_view':'current'}
+                return WaypointDecision(.5,.5,.6,False,False,'',1,'Mock decision to move forward 0.6 m'), {'test_only':True,'matched_view':'current'}
 
         for config in ('ue.yaml','cityenviron.yaml'):
             with self.subTest(config=config), tempfile.TemporaryDirectory() as folder:
@@ -265,7 +265,7 @@ class DirectBackendTests(unittest.TestCase):
                 cfg['simulator']['port']=b.cfg['port']
                 cfg['results_dir']=folder
                 with patch('icv_nav.loop.OpenAICompatibleVLM',ModelStub), patch('icv_nav.loop.RoutePlanner',PlannerStub):
-                    output=run_instruction(cfg,11,'接口测试，不代表真实任务',max_steps=1)
+                    output=run_instruction(cfg,11,'Synthetic interface test',max_steps=1)
                 result=json.loads(output.read_text(encoding='utf-8'))
                 self.assertEqual(result['steps'][0]['execution']['status'],'moved_one_setpoint')
                 self.assertEqual(result['simulator_connection']['client_module'],cfg['simulator']['client_module'])

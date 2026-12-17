@@ -1,42 +1,61 @@
-"""无需视觉模型的机体相对动作解析。"""
+"""Parse body-relative motion commands and retain any following instruction."""
 import re
 
 
+_PREFIX = r"(?:(?:please|first|next|then|continue|in place)\b[,\s]+)*"
+_NUMBER = r"\d+(?:\.\d+)?|one|five|ten"
+_DISTANCE = rf"(?:\s+(?:by\s+)?({_NUMBER})\s*(?:m|met(?:er|re)s?))?"
+_ANGLE = r"\s*(?:deg(?:rees?)?|°)"
+_TAIL = r"\s*(?:[,;.!]\s*|(?=(?:and|then|next)\b)|$)(.*)"
+_WORDS = {"one": 1, "five": 5, "ten": 10}
+
+
+def _meters(value):
+    if value is None:
+        return None
+    return float(_WORDS.get(value.lower(), value))
+
+
+def _rest(text):
+    return re.sub(r"^(?:and\s+)?(?:(?:then|next)\b[,\s]*)?", "", text, flags=re.I).strip()
+
+
 def split_climb(text):
-    """识别句首相对上升命令，保留后续视觉指令。"""
+    """Return the initial climb distance and the unconsumed part of the route."""
     match = re.fullmatch(
-        r"(?:请)?(?:先|再|继续)?(?:向上飞行?|往上飞行?|向上|往上|飞高|升高|上升|爬升|升空)"
-        r"\s*(?:(\d+(?:\.\d+)?|十|五|一)\s*(?:米|m))?\s*"
-        r"(?:[，,。；;]\s*|(?=然后|接着|再)|$)(.*)", text.strip(), re.I)
+        _PREFIX + r"(?:(?:fly|move|go)\s+)?(?:up(?:wards?)?|higher|climb|ascend)"
+        + _DISTANCE + _TAIL, text.strip(), re.I)
     if not match:
         return None
-    n, rest = match.groups()
-    meters = {"十": "10", "五": "5", "一": "1"}.get(n, n)
-    return (float(meters) if meters else None,
-            re.sub(r"^(?:然后|接着)?再?\s*", "", rest).strip())
+    amount, rest = match.groups()
+    return _meters(amount), _rest(rest)
 
 
 def split_motion(text):
-    # 不指定左右的半圈，终点航向唯一。采用向右旋转的约定。
-    text = re.sub(r"^(?:请)?(?:先|再)?(?:原地)?(?:转向|旋转|转动|转)\s*180(?:\.0+)?\s*(?:度|°)(?=$|[，,。；;]|然后|接着|再)",
-                  "右转180度", text.strip())
-    text = re.sub(r"^(?:原地)?(?:掉头|调头)(?=$|[，,。；;]|然后|接着|再)", "右转180度", text)
+    text = text.strip()
     climb = split_climb(text)
     if climb is not None:
-        return "上", *climb
+        return "up", *climb
+    # A half turn has the same end heading in either direction.
     turn = re.fullmatch(
-        r"(?:请)?(?:先|再|继续)?(?:原地)?(?:向|往)?([左右])(?:转动|旋转|转向|转)"
-        r"\s*(\d+(?:\.\d+)?)\s*(?:度|°)\s*"
-        r"(?:[，,。；;]\s*|(?=然后|接着|再)|$)(.*)", text.strip())
+        _PREFIX + r"(?:turn|rotate)\s+(?:around|180(?:\.0+)?" + _ANGLE + ")" + _TAIL,
+        text, re.I)
+    if turn:
+        return "turn_right", 180.0, _rest(turn[1])
+    turn = re.fullmatch(
+        _PREFIX + r"(?:turn|rotate|yaw)\s+(left|right)\s+(?:by\s+)?(\d+(?:\.\d+)?)"
+        + _ANGLE + _TAIL, text, re.I)
     if turn:
         side, degrees, rest = turn.groups()
-        return side + "转", float(degrees), re.sub(r"^(?:然后|接着)?再?\s*", "", rest).strip()
+        return "turn_" + side.lower(), float(degrees), _rest(rest)
     match = re.fullmatch(
-        r"(?:请)?(?:先|再|继续)?(?:(?:向|往|朝)?(前|后|左|右|下)(?:方)?(?:飞行?|移动|平移|走)?|"
-        r"(前进|后退|左移|右移|下降))\s*(?:(\d+(?:\.\d+)?|十)\s*(?:米|m))?\s*"
-        r"(?:[，,。；;]\s*|(?=然后|接着|再)|$)(.*)", text.strip(), re.I)
+        _PREFIX + r"(?:(?:fly|move|go|strafe)\s+)?"
+        r"(forwards?|ahead|back(?:wards?)?|left|right|down(?:wards?)?|descend)"
+        + _DISTANCE + _TAIL, text, re.I)
     if not match:
         return None
-    direction, verb, amount, rest = match.groups()
-    direction = direction or {"前进":"前", "后退":"后", "左移":"左", "右移":"右", "下降":"下"}[verb]
-    return direction, (float("10" if amount == "十" else amount) if amount else None), re.sub(r"^(?:然后|接着)?再?\s*", "", rest).strip()
+    direction, amount, rest = match.groups()
+    direction = direction.lower().removesuffix("s")
+    direction = {"ahead": "forward", "back": "backward",
+                 "descend": "down", "downward": "down"}.get(direction, direction)
+    return direction, _meters(amount), _rest(rest)

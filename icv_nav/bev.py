@@ -1,4 +1,4 @@
-"""从机载观测选择树冠观察点。NED 北向上、东向右，图中每格沿用在线地图分辨率。"""
+"""Select canopy viewpoints from onboard observations. The local grid has north up and east right."""
 import math
 import numpy as np
 from PIL import Image, ImageDraw
@@ -7,7 +7,7 @@ from .geometry import pixel_to_world, world_to_pixel
 
 def coarse_tree(obs, decision, fov, max_depth, *, nearby=False, foreground_refine: bool = True,
                 local_foreground=False):
-    """用模型给出的树框中心附近深度估计候选区域；该位置不作为任务终点。"""
+    """Use depth near the box center to estimate a candidate region for later verification."""
     data = decision.grounding or {}
     if data.get("target_visible") is not True:
         return None
@@ -28,7 +28,7 @@ def sample_position(obs, u, v, fov, max_depth):
 
 
 def _near_surface(obs, bounds, hint, centre, fov, max_depth):
-    """实体中线穿过遮阳伞、枝叶时，在同一框内找有深度支持的像素。"""
+    """Find depth support inside the same box when the center ray passes through foliage or an umbrella."""
     depth = obs.depth_m
     h, w = depth.shape
     x0, y0, x1, y1 = np.rint(np.array(bounds) * [w-1, h-1, w-1, h-1]).astype(int)
@@ -39,8 +39,8 @@ def _near_surface(obs, bounds, hint, centre, fov, max_depth):
     x, y = xs + x0, ys + y0
     z = depth[y, x]
     f = w / (2 * math.tan(math.radians(fov) / 2))
-    # 用前景分位数估算物体在该距离处的可见宽度，按物体尺度区分前后层。
-    # 只使用真实样本，避免分位数插值在两层表面中间造出一个空层。
+    # Estimate the object width at the foreground depth to separate surfaces at different ranges.
+    # Use measured samples so interpolation cannot create a layer between two surfaces.
     front = np.percentile(z, 10, method="lower")
     width = front * (x1-x0+1) / f
     u, v = hint
@@ -56,12 +56,12 @@ def _near_surface(obs, bounds, hint, centre, fov, max_depth):
         if np.count_nonzero(foreground) >= 3:
             return closest(foreground)
 
-    # 伞杆、灯杆可能只有 1 像素宽。要求中部连续五行深度稳定、两旁更远。
+    # A pole can be one pixel wide. Look for five stable vertical samples with deeper neighbors.
     mid = (abs(x - (x0+x1)/2) <= (x1-x0)/4) & (y>y0) & (y<y1) & (x>x0) & (x<x1)
     x, y, z = x[mid], y[mid], z[mid]
     stable = np.maximum(abs(depth[y-1,x]-z), abs(depth[y+1,x]-z)) <= z/f
-    # 小物体只有两列宽时，中线窗口的多数像素可能是地面。优先采用
-    # 模型正好点中的竖直实体，要求两侧均能量到更远的表面。
+    # When the ground dominates the window, prefer a thin vertical structure at the hint
+    # if both sides have deeper samples.
     at_hint = stable & (x == round(u*(w-1))) & (y == round(v*(h-1)))
     if np.any(at_hint):
         col, row = x[at_hint][0], y[at_hint][0]
@@ -80,7 +80,7 @@ def _near_surface(obs, bounds, hint, centre, fov, max_depth):
 
 
 def hint_supports_depth(obs, body_uv, z, max_depth, *, require_background=False):
-    """D+ 使用深度图上的 5×5 提示点窗口，允许前景像素位于窗口外。"""
+    """Check a 5 by 5 depth window at the D+ hint. Foreground pixels can lie outside it."""
     if body_uv is None:
         return False
     h, w = obs.depth_m.shape
@@ -93,7 +93,7 @@ def hint_supports_depth(obs, body_uv, z, max_depth, *, require_background=False)
 
 def box_position(obs, bbox, fov, max_depth, *, nearby, body_uv=None, foreground_refine: bool = True,
                  local_foreground=False):
-    """接近任务同时使用实体提示点与框中线。上方任务保留原有树冠定位。"""
+    """Use the body hint and midline for proximity tasks and the canopy for overhead tasks."""
     try:
         left, top, right, bottom = map(float, bbox)
     except (TypeError, ValueError):
@@ -111,7 +111,7 @@ def box_position(obs, bbox, fov, max_depth, *, nearby, body_uv=None, foreground_
         if point is not None:
             if not nearby:
                 return point
-            # 比较三处有效窗口的前向深度，避免中点穿过枝叶或伞沿落在背景。
+            # Compare three windows to reduce background hits through branches or near umbrella edges.
             samples.append((world_to_pixel(point, obs, fov)[2], point))
     if nearby:
         hint = (u, (top + bottom) / 2)
@@ -132,7 +132,7 @@ def box_position(obs, bbox, fov, max_depth, *, nearby, body_uv=None, foreground_
                 return box_position(obs, bbox, fov, max_depth, nearby=False, foreground_refine=False)
         return point
 
-    # 树冠深度常有空洞，中心小窗失效时退回到框内有效深度点的稳健前景估计。
+    # If the central patch misses the canopy, estimate foreground from valid depths inside the box.
     x0, x1 = max(0, int(left*w)), min(w, int(np.ceil(right*w)))
     y0, y1 = max(0, int(top*h)), min(h, int(np.ceil(bottom*h)))
     crop = obs.depth_m[y0:y1, x0:x1]
@@ -146,7 +146,7 @@ def box_position(obs, bbox, fov, max_depth, *, nearby, body_uv=None, foreground_
     if len(xs) < 5:
         return None
     depths = crop[ys, xs]
-    # 只用框内较近的一半表面，减轻背景穿透造成的远距离偏差。
+    # Keep the closer half of measured surfaces to limit background bias.
     foreground_limit = float(np.quantile(depths, .5))
     keep = depths <= foreground_limit
     if int(keep.sum()) < 3:
@@ -158,7 +158,7 @@ def box_position(obs, bbox, fov, max_depth, *, nearby, body_uv=None, foreground_
 
 
 def approximate_top(obs, decision, tree, fov):
-    """顶端深度混有天空时，用已测树身的前向深度和顶部像素估计观察高度。"""
+    """Estimate viewing height from the top pixel and trunk depth when the sky contaminates the tip."""
     data = decision.grounding or {}
     projected = world_to_pixel(tree, obs, fov)
     if projected is None or data.get("target_visible") is not True:
@@ -174,7 +174,7 @@ def approximate_top(obs, decision, tree, fov):
 
 
 def observation_point(memory, obs, tree, planner, standoff_m=20.0, max_step_m=None, single_shot=False):
-    """朝固定世界树位置规划短步，停在指定观察距离；每段都过当前深度检查。"""
+    """Plan toward the fixed tree position and check depth along the segment to the standoff point."""
     start = np.asarray(obs.pose.position, dtype=float)
     toward = tree[:2] - start[:2]
     dist = np.linalg.norm(toward)
@@ -184,8 +184,8 @@ def observation_point(memory, obs, tree, planner, standoff_m=20.0, max_step_m=No
     side = np.array([-toward[1], toward[0]])
     candidates = []
     limit = float(max_step_m if max_step_m is not None else planner.cfg.get("max_step_m", 5))
-    # 粗飞停在20米以内的观察圈；精飞在10米观察圈附近重新定位。
-    # 如果已经进入观察圈，则尝试小幅侧移获取树顶/树底的更好视角。
+    # Approach to the observation radius before refining the target.
+    # Inside the radius, a slight lateral move can reveal the top or base.
     advance = min(limit, max(0., dist - float(standoff_m)))
     forwards = (advance,) if single_shot else (advance, advance * .6)
     laterals = (0.,) if single_shot else (0., 2., -2., 3., -3.)
@@ -211,7 +211,7 @@ def observation_point(memory, obs, tree, planner, standoff_m=20.0, max_step_m=No
 
 
 def save_bev(path, memory, obs, tree=None, waypoint=None, start=None):
-    """保存以飞机为中心的局部俯视图；灰底未知、灰白表面、蓝轨迹、黄树、绿观察点。"""
+    """Render a local overhead view with a blue trail, yellow tree and green observation point."""
     size, scale = 201, 3
     current = obs.pose.position
     marks = [p for p in (start, tree, waypoint, current) if p is not None]

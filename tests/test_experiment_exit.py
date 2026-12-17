@@ -1,4 +1,4 @@
-"""实验自动收尾，自由飞行保留交互。不连接模拟器和模型。"""
+"""Verify automatic experiment shutdown and interactive free flight using mocks."""
 import json
 import os
 from pathlib import Path
@@ -30,8 +30,8 @@ class ExperimentExitTests(unittest.TestCase):
                         patch.object(loop, "_run_navigation", side_effect=navigate), \
                         patch.object(loop, "record_endpoint", side_effect=lambda *args: events.append("endpoint")), \
                         patch("icv_nav.experiment_sheet.export_result", side_effect=lambda path: events.append("export")), \
-                        patch("builtins.input", return_value="降落") as ask:
-                    output = loop.run_flight_session({"simulator": {}}, 11, "飞到树旁", 10, ego_client=MagicMock())
+                        patch("builtins.input", return_value="land") as ask:
+                    output = loop.run_flight_session({"simulator": {}}, 11, "Fly near the tree", 10, ego_client=MagicMock())
                 self.assertEqual(result, output)
                 if stage:
                     ask.assert_not_called()

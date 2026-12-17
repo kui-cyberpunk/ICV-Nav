@@ -1,4 +1,3 @@
-# 无人机视觉语言导航研究原型的软件包入口和版本号。
-"""独立实现的无人机视觉语言导航研究原型。"""
+"""Training-free vision-language navigation for simulated aerial vehicles."""
 
 __version__ = "0.1.0"

@@ -1,4 +1,4 @@
-"""V4 的离线几何、记录和控制回归。所有观测为合成数据，不启动 UE 或模型网络。"""
+"""Test V4 approach geometry, logging and control with synthetic observations."""
 import importlib.util
 import json
 import math
@@ -29,7 +29,7 @@ class DepthTests(unittest.TestCase):
         selected = box_position(obs, box, 90, 150, nearby=True, body_uv=uv)
         self.assertAlmostEqual(selected[0], 16)
         ranked = rank_candidates([dict(bbox_norm=box, body_uv=uv)], obs, (0,0,0), 0,
-                                 Subgoal("伞附近"), 90, 150)
+                                 Subgoal("near the umbrella"), 90, 150)
         np.testing.assert_allclose(ranked[0]["ned"], selected)
         self.assertAlmostEqual(box_position(obs, box, 90, 150, nearby=False, body_uv=uv)[0], 35)
 
@@ -45,7 +45,7 @@ class DepthTests(unittest.TestCase):
             self.assertEqual(point[0], 35)
             obs.depth_m[28:33,38:43] = np.nan
             obs.depth_m[:,20:34] = 8
-            ranked = rank_candidates([item], obs, (0,0,0), 0, Subgoal("伞附近"),
+            ranked = rank_candidates([item], obs, (0,0,0), 0, Subgoal("near the umbrella"),
                                      90, 150, foreground_refine=False)
             np.testing.assert_allclose(ranked[0]['ned'], [35,0,0])
             obs.depth_m[:] = np.nan
@@ -117,7 +117,7 @@ class ApproachTests(unittest.TestCase):
 
     def test_only_decision_uses_hint_no_world_labels(self):
         obs = observation(depth=16)
-        goal = Subgoal("靠近右侧的伞", goal_type="near_object",heading_deg=90)
+        goal = Subgoal("Approach the umbrella on the right", goal_type="near_object",heading_deg=90)
         items = [dict(bbox_norm=[.2,.2,.4,.8]), dict(bbox_norm=[.45,.2,.55,.8])]
         ranked = rank_candidates(items, obs, (0,0,0), -90, goal, 90, 150)
         self.assertEqual(ranked[0]['bbox_norm'],items[1]['bbox_norm'])
@@ -152,7 +152,7 @@ class LoopReplayTests(unittest.TestCase):
             target=dict(bbox_norm=[.4,.4,.6,.6], body_uv=[.5,.5])
             visual=dict(u_norm=.5,v_norm=.5,lookahead_m=3,subgoal_reached=False,confidence=.8,
                         grounding=dict(target_visible=True,top_visible=True,**target),candidates=[target])
-            goal=dict(label="飞到目标附近",goal_type="near_object",arrival_radius_m=radius)
+            goal=dict(label="Fly near the target",goal_type="near_object",arrival_radius_m=radius)
             create=model.client.chat.completions.create
             usage=create.return_value.usage
             create.side_effect=[SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
@@ -177,7 +177,7 @@ class LoopReplayTests(unittest.TestCase):
             sim=Simulator()
             planner=SimpleNamespace(info={},plan=plan)
             with patch.dict(os.environ, UAV_INSTANCE_METHOD=method),patch('icv_nav.loop.OpenAICompatibleVLM',return_value=model):
-                path=_run_navigation(cfg,0,"飞到目标附近",None,3,None,session=(sim,planner))
+                path=_run_navigation(cfg,0,"Fly near the target",None,3,None,session=(sim,planner))
                 result=json.loads(path.read_text(encoding='utf8'))
             return result,sim.moves
 

@@ -1,4 +1,4 @@
-"""按起点几何关系比较视觉模型在同一视图中列出的实例。"""
+"""Compare visible instances in the coordinate frame at takeoff."""
 import math
 import re
 import numpy as np
@@ -7,14 +7,14 @@ from .geometry import depth_cloud_world, world_to_pixel
 
 
 def approach_in_circle(obs, start, center, standoff, fov, safety):
-    """在到达圈朝向来路的一侧选一个终点，高度不变。只在决策时计算一次。"""
+    """Choose a level approach on the near side of the arrival circle once per decision."""
     origin = np.asarray(start[:2], dtype=float)
     center = np.asarray(center[:2], dtype=float)
     direction = center - origin
     distance = np.linalg.norm(direction)
     direction /= distance
     side = np.array([-direction[1], direction[0]])
-    # 只取到两条切线间的近侧圆弧，避免绕到目标背后。
+    # Limit the approach arc to the two tangent points.
     arc = math.acos(standoff / distance)
     steps = math.ceil(arc * standoff / float(safety.get("trajectory_sample_m", .75)))
     angles = np.linspace(-arc, arc, 2*steps+1) if steps else np.array([0.])
@@ -25,7 +25,7 @@ def approach_in_circle(obs, start, center, standoff, fov, safety):
                               fov, stride=2, max_depth_m=float(safety.get("max_depth_m", 80)))
     cloud -= np.asarray(start)
     cloud = cloud[np.abs(cloud[:, 2]) < margin]
-    # 只比较观测到的净空。没有宽敞方向也会把候选交给 EGO 规划。
+    # Compare visible clearance and pass the best point to EGO even in tight spaces.
     lengths = np.linalg.norm(offsets, axis=1)
     gaps = []
     for offset, length in zip(offsets, lengths):
@@ -42,7 +42,7 @@ def approach_in_circle(obs, start, center, standoff, fov, safety):
 
 
 def prioritize_memory(ranked, previous_ned, tolerance_m):
-    """复核时优先选取与历史位置一致的实例，圈外保留原有方位排序。"""
+    """Favor matches near the previous position and preserve the order outside that radius."""
     for candidate in ranked:
         candidate["memory_offset_m"] = math.dist(candidate["ned"][:2], previous_ned[:2])
 
@@ -53,21 +53,19 @@ def prioritize_memory(ranked, previous_ned, tolerance_m):
     return sorted(ranked, key=priority)
 
 
-_DISTANCE_WORD = re.compile(r"第二|第2|最远|最近|第一|第1")
+_DISTANCE_WORD = re.compile(
+    r"\b(?P<second>second|2nd)\b|\b(?P<farthest>farthest|furthest)\b|"
+    r"\b(?P<nearest>nearest|closest|first|1st)\b", re.I)
 
 
 def _distance_mode(wording: str) -> str | None:
-    if "第二" in wording or "第2" in wording:
-        return "第二"
-    if "最远" in wording:
-        return "最远"
-    if "最近" in wording or "第一" in wording or "第1" in wording:
-        return "最近"
-    return None
+    # A request for the second instance can mention the first one as a reference.
+    modes = {match.lastgroup for match in _DISTANCE_WORD.finditer(wording)}
+    return next((mode for mode in ("second", "farthest", "nearest") if mode in modes), None)
 
 
 def rank_projected_candidates(candidates, wording, sector_deg=15.0, sector_margin_deg=8.0, passed_count=0):
-    """M1：在起飞坐标系内排序，在线和已投影的历史帧共用。"""
+    """M1 ranks live and replayed candidates relative to the takeoff pose."""
     if not candidates:
         return []
     limit = max(sector_deg, min(c["bearing_error_deg"] for c in candidates) + sector_margin_deg)
@@ -84,11 +82,11 @@ def rank_projected_candidates(candidates, wording, sector_deg=15.0, sector_margi
     if not mode:
         return sorted(inside + outside, key=bearing)
 
-    farthest = mode == "最远"
+    farthest = mode == "farthest"
     for c in inside:
         c["rank_basis"] = "distance_desc" if farthest else "distance_asc"
     inside.sort(key=lambda c: c["distance_m"], reverse=farthest)
-    if mode == "第二":
+    if mode == "second":
         idx = max(0, 1 - int(passed_count))
         if len(inside) > idx:
             inside.insert(0, inside.pop(idx))
@@ -98,7 +96,7 @@ def rank_projected_candidates(candidates, wording, sector_deg=15.0, sector_margi
 
 def verify_with_instruction_gate(ranked, previous_ned, tolerance_m, wording="",
                                  bearing_margin_deg=6.0, distance_margin_deg_or_m=2.5):
-    """M2：历史位置只在指令难以区分两个候选时破平局。"""
+    """M2 uses target memory to break ties when the instruction leaves two close choices."""
     top = ranked[0]
     for c in ranked:
         c["memory_offset_m"] = math.dist(c["ned"][:2], previous_ned[:2])
@@ -127,7 +125,7 @@ def verify_with_instruction_gate(ranked, previous_ned, tolerance_m, wording="",
 
 
 def in_near_blind_zone(obs, previous_ned, radius, fov):
-    """以拍照时机位判断旧点是否已在近圈，且落到画面下沿之外或机后。"""
+    """Check whether a nearby target is below the image or behind the capture pose."""
     if math.dist(obs.pose.position[:2], previous_ned[:2]) > radius:
         return False
     px = world_to_pixel(previous_ned, obs, fov)
@@ -135,7 +133,7 @@ def in_near_blind_zone(obs, previous_ned, radius, fov):
 
 
 def blind_lock_review(ranked, previous_ned, position, radius, tolerance_m):
-    """旧点已进盲区。无候选或只见不匹配的远处替代物时保留原坐标。"""
+    """Keep the hidden target if the view offers only distant alternatives or no candidates."""
     offset = min((math.dist(c["ned"][:2], previous_ned[:2]) for c in ranked), default=None)
     if ranked and (offset <= tolerance_m or math.dist(position[:2], ranked[0]["ned"][:2]) <= radius):
         return None
@@ -153,7 +151,9 @@ def rank_candidates(items, obs, origin, initial_yaw, goal, fov, max_depth,
         angle = {"front": 0, "back": 180, "left": -90, "right": 90}.get(goal.search_direction)
     heading = None if angle is None else angle + (0 if goal.heading_reference == "north" else initial_yaw)
     wording = f"{raw_instruction} {goal.spatial_constraint} {goal.label}".strip()
-    minimum = re.search(r"(\d+(?:\.\d+)?)\s*(?:米|m)\s*(?:开外|以外)", wording)
+    minimum = re.search(
+        r"\b(?:beyond|over|more than|at least|farther than|further than)\s+"
+        r"(\d+(?:\.\d+)?)\s*(?:m|met(?:er|re)s?)\b", wording, re.I)
     ranked = []
     for item in items:
         bbox = item.get("bbox_norm")
@@ -161,7 +161,7 @@ def rank_candidates(items, obs, origin, initial_yaw, goal, fov, max_depth,
             point = box_position(obs, bbox, fov, max_depth, nearby=True, body_uv=item.get("body_uv"),
                                  foreground_refine=foreground_refine, local_foreground=local_foreground)
         elif item.get("body_uv"):
-            # 兼容只返回实体点的候选。
+            # Some candidates include only a point on the visible surface.
             u, v = item["body_uv"]
             if not (0 <= u <= 1 and 0 <= v <= 1):
                 continue
