@@ -1,5 +1,7 @@
 # DowntownWest V4 flight tasks
 
+[CityEnviron V1 tasks](cityenviron_v1.md) · [Simulator setup](../README.md#fly-in-downtownwest)
+
 Use the [DowntownWest launcher](../scripts/run_downtownwest.bat). Before each run, set Player Start to the location and yaw below, set roll and pitch to zero, then press Play. Locations use Unreal Engine world coordinates in centimeters. Yaw is in degrees.
 
 ## Starting locations

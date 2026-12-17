@@ -4,6 +4,8 @@
 
 [Installation](#installation) · [Quick start](#quick-start) · [Simulation setup](#configuration) · [Evaluation](#evaluation) · [ROS bridge](ros/README.md)
 
+**Flight tasks** · [DowntownWest V4 (20)](data/downtownwest_v4.md) · [CityEnviron V1 (12)](data/cityenviron_v1.md)
+
 ## Introduction
 
 A drone faces a row of similar streetlights. Which one should it approach when the instruction says “the second light ahead”? Once the first light leaves the camera view, counting again can send the drone past its target.
@@ -40,7 +42,7 @@ Each pair below starts with the same view. The DowntownWest pair changes which l
 | --- | --- | --- |
 | [DowntownWest V4](data/downtownwest_v4.md) | 01 | Fly to the first streetlight straight ahead, counting from the takeoff point, and stop nearby. |
 | DowntownWest V4 | 02 | Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby. |
-| [CityEnviron](configs/cityenviron_tasks.json) | 09 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop nearby. |
+| [CityEnviron](data/cityenviron_v1.md) | 09 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop nearby. |
 | CityEnviron | 10 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop within 5 m horizontally. |
 
 ### Try object selection offline
@@ -133,7 +135,7 @@ python -m icv_nav check --config configs/cityenviron_ego.yaml
 .\scripts\run_cityenviron.bat
 ```
 
-Select `D`, enter `09` and confirm with `y`. The runner sets the starting pose and heading for the chosen [task number](configs/cityenviron_tasks.json). Run the launcher again with `10` to request the tighter stopping radius. CityEnviron accepts task numbers `01` through `12`.
+Select `D`, enter `09` and confirm with `y`. The runner sets the starting pose and heading for the selected task in the [CityEnviron task list](data/cityenviron_v1.md). Run the launcher again with `10` to request the tighter stopping radius. CityEnviron accepts task numbers `01` through `12`.
 
 ## Evaluation
 

@@ -16,11 +16,12 @@ def city(tmp_path, monkeypatch):
     monkeypatch.setenv("UAV_EXPERIMENT_STAGE", "cross")
     monkeypatch.setattr(experiment_sheet, "PROJECT_ROOT", tmp_path)
     cmd = "Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby."
-    tasks = [dict(id="01", cmd=cmd, start="A", yaw=0, ned=[5, 10, 0]),
-             dict(id="12", cmd=cmd, start="F", yaw=20, ned=[15, 20, 0])]
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs/cityenviron_tasks.json").write_text(
-        json.dumps({"tasks": tasks}), encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/cityenviron_v1.md").write_text(
+        "| ID | Start | Yaw | Instruction | Start NED (m) |\n"
+        "| --- | --- | ---: | --- | --- |\n"
+        f"| 01 | A | 0 | {cmd} | [5, 10, 0] |\n"
+        f"| 12 | F | 20 | {cmd} | [15, 20, 0] |\n", encoding="utf-8")
     cfg = dict(simulator=dict(name="CityEnviron", takeoff_before_planning=True, takeoff_height_m=3),
                planner=dict(backend="ego"), results_dir=tmp_path)
     monkeypatch.setattr(sys, "argv", ["cli", "interactive", "--max-steps", "10"])

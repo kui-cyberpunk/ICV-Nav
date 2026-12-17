@@ -20,9 +20,21 @@ def is_city_experiment(scene_name):
     return experiment_stage(scene_name) == "cross"
 
 
+def _task_rows(filename):
+    """Both catalogs start each task row with its numeric ID, start, yaw and instruction."""
+    catalog = PROJECT_ROOT / "data" / filename
+    for line in catalog.read_text(encoding="utf-8-sig").splitlines():
+        if line.startswith("|"):
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if cells[0].isdigit():
+                yield cells
+
+
 def city_tasks():
-    catalog = PROJECT_ROOT / "configs/cityenviron_tasks.json"
-    return {task["id"]: task for task in json.loads(catalog.read_text(encoding="utf-8-sig"))["tasks"]}
+    return {
+        key: dict(id=key, cmd=cmd, start=start, yaw=int(yaw), ned=json.loads(ned))
+        for key, start, yaw, cmd, ned in _task_rows("cityenviron_v1.md")
+    }
 
 
 def select_task(text, scene_name=None):
@@ -37,13 +49,7 @@ def select_task(text, scene_name=None):
         task = tasks[key]
         print(f"CityEnviron task {key} (start {task['start']}, yaw {task['yaw']:g} deg) | {task['cmd']}")
         return task["cmd"], key
-    catalog = PROJECT_ROOT / "data/downtownwest_v4.md"
-    rows = catalog.read_text(encoding="utf-8-sig").splitlines()
-    tasks = {}
-    for row in rows:
-        cells = row.strip("|").split("|")
-        if len(cells) == 7 and cells[0].isdigit():
-            tasks[cells[0]] = cells[3]
+    tasks = {row[0]: row[3] for row in _task_rows("downtownwest_v4.md")}
     key = text.strip().zfill(2)
     if key in tasks:
         print(f"DowntownWest V4 task {key} | {tasks[key]}")
