@@ -1,0 +1,61 @@
+map:
+  grid_resolution_m: 2.0
+  horizontal_fov_deg: 90.0
+  local_summary_radius_m: 80.0
+  max_depth_m: 80.0
+  max_occupied_cells: 12000
+  pointcloud_stride: 24
+results_dir: runs/cityenviron
+run:
+  max_blocked_replans: 5
+  max_steps: 30
+safety:
+  clearance_margin_m: 1.5
+  depth_patch_radius_px: 7
+  horizontal_fov_deg: 90.0
+  max_depth_m: 80.0
+  max_step_m: 5.0
+  max_vertical_step_m: 5.0
+  min_step_m: 0.5
+  min_valid_depth_m: 0.5
+  min_valid_depth_pixels: 5
+  trajectory_sample_m: 0.75
+simulator:
+  backend: direct
+  camera_name: '0'
+  client_module: airsim
+  client_source: ../UAV/AirSim/Microsoft-AirSim/PythonClient
+  expected_settings_version: 1.2
+  horizontal_fov_deg: 90.0
+  host: 127.0.0.1
+  max_command_distance_m: 5.0
+  move_timeout_s: 15
+  name: CityEnviron
+  port: 41451
+  pose_tolerance_m: 0.4
+  speed_m_s: 1.0
+  start_hint: 请双击UAV/AirSim/CityEnviron中的低画质启动快捷方式，等待地图加载；关闭其他场景。
+  vehicle_name: SimpleFlight
+vlm:
+  max_subgoals: 8
+  model: null
+  timeout_s: 90
+  max_requests: 8
+navigation:
+  event_driven: true
+  directional_search: true
+  cache_routes: true
+  semantic_horizon_m: 6
+  max_goal_steps: 3
+  max_goal_age_s: 30
+  goal_tolerance_m: 0.75
+  above_object_success_radius_m: 10.0
+  default_tree_clearance_m: 2.0
+  explicit_height_success_radius_m: 2.0
+  tree_fine_range_m: 20.0
+  tree_coarse_standoff_m: 18.0
+  tree_coarse_max_flight_m: 80.0
+  tree_coarse_timeout_s: 100.0
+  tree_fine_standoff_m: 10.0
+  tree_identity_tolerance_m: 5.0
+  tree_step_m: 5.0

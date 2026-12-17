@@ -1,0 +1,17 @@
+# 打包和安装元数据，字段名遵循 Python 打包规范。
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "icv-nav"
+version = "0.1.0"
+description = "Training-free aerial navigation with RGB-D observations"
+requires-python = ">=3.10,<3.12"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["icv_nav*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

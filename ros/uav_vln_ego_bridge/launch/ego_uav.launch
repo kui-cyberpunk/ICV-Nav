@@ -1,0 +1,75 @@
+<launch>
+  <!-- 本 launch 只启动规划器、轨迹服务器和 TCP 桥，不加载官方示例的 SO3 nodelet。 -->
+  <arg name="bridge_port" default="8765"/>
+  <arg name="bridge_token"/>
+  <arg name="bridge_bind_address" default="0.0.0.0"/>
+  <arg name="map_size_x" default="60.0"/>
+  <arg name="map_size_y" default="60.0"/>
+  <arg name="map_size_z" default="20.0"/>
+  <arg name="virtual_ceiling" default="18.0"/>
+  <arg name="rolling_cloud_map" default="false"/>
+  <param name="/ego_planner_node/grid_map/rolling_cloud_map" value="$(arg rolling_cloud_map)"/>
+  <arg name="max_vel" default="2.0"/>
+  <arg name="max_acc" default="2.0"/>
+  <arg name="planning_horizon" default="8.0"/>
+
+  <include file="$(find ego_planner)/launch/advanced_param.xml">
+    <arg name="map_size_x_" value="$(arg map_size_x)"/>
+    <arg name="map_size_y_" value="$(arg map_size_y)"/>
+    <arg name="map_size_z_" value="$(arg map_size_z)"/>
+    <arg name="odometry_topic" value="/grid_map/odom"/>
+    <arg name="camera_pose_topic" value="/uav_vln/camera_pose_unused"/>
+    <arg name="depth_topic" value="/uav_vln/depth_unused"/>
+    <arg name="cloud_topic" value="/grid_map/cloud"/>
+    <arg name="cx" value="319.5"/>
+    <arg name="cy" value="239.5"/>
+    <arg name="fx" value="320.0"/>
+    <arg name="fy" value="320.0"/>
+    <arg name="max_vel" value="$(arg max_vel)"/>
+    <arg name="max_acc" value="$(arg max_acc)"/>
+    <arg name="planning_horizon" value="$(arg planning_horizon)"/>
+    <arg name="point_num" value="1"/>
+    <arg name="point0_x" value="0.0"/>
+    <arg name="point0_y" value="0.0"/>
+    <arg name="point0_z" value="1.0"/>
+    <arg name="point1_x" value="0.0"/>
+    <arg name="point1_y" value="0.0"/>
+    <arg name="point1_z" value="1.0"/>
+    <arg name="point2_x" value="0.0"/>
+    <arg name="point2_y" value="0.0"/>
+    <arg name="point2_z" value="1.0"/>
+    <arg name="point3_x" value="0.0"/>
+    <arg name="point3_y" value="0.0"/>
+    <arg name="point3_z" value="1.0"/>
+    <arg name="point4_x" value="0.0"/>
+    <arg name="point4_y" value="0.0"/>
+    <arg name="point4_z" value="1.0"/>
+    <arg name="flight_type" value="1"/>
+  </include>
+
+  <!-- 城市场景以起飞点附近为局部 ENU 世界，给树冠目标保留足够的垂向空间。 -->
+  <param name="/ego_planner_node/grid_map/ground_height" value="-0.01"/>
+  <param name="/ego_planner_node/grid_map/virtual_ceil_height" value="$(arg virtual_ceiling)"/>
+  <param name="/ego_planner_node/grid_map/visualization_truncate_height" value="$(arg map_size_z)"/>
+  <param name="/ego_planner_node/grid_map/local_update_range_x" value="10.0"/>
+  <param name="/ego_planner_node/grid_map/local_update_range_y" value="10.0"/>
+  <param name="/ego_planner_node/grid_map/local_update_range_z" value="8.0"/>
+  <param name="/ego_planner_node/grid_map/obstacles_inflation" value="0.35"/>
+  <param name="/ego_planner_node/grid_map/max_ray_length" value="8.0"/>
+
+  <node pkg="ego_planner" name="traj_server" type="traj_server" output="screen">
+    <remap from="/odom_world" to="/grid_map/odom"/>
+    <param name="traj_server/time_forward" value="1.0" type="double"/>
+  </node>
+
+  <node pkg="uav_vln_ego_bridge" name="ego_tcp_bridge" type="ego_tcp_bridge.py" output="screen" required="true">
+    <param name="port" value="$(arg bridge_port)"/>
+    <param name="auth_token" value="$(arg bridge_token)"/>
+    <param name="bind_address" value="$(arg bridge_bind_address)"/>
+    <param name="odom_topic" value="/grid_map/odom"/>
+    <param name="cloud_topic" value="/grid_map/cloud"/>
+    <param name="goal_topic" value="/waypoint_generator/waypoints"/>
+    <param name="bspline_topic" value="/planning/bspline"/>
+    <param name="position_command_topic" value="/position_cmd"/>
+  </node>
+</launch>

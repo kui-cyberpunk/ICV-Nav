@@ -1,0 +1,62 @@
+simulator:
+  vehicle_name: SimpleFlight
+  camera_name: '0'
+  horizontal_fov_deg: 90.0
+  pose_tolerance_m: 0.4
+  backend: direct
+  host: 127.0.0.1
+  port: 41451
+  client_source: ../UAV/AirSim/Cosys-AirSim/PythonClient
+  speed_m_s: 1.0
+  max_command_distance_m: 5.0
+  move_timeout_s: 15
+  client_module: cosysairsim
+  name: UE-DowntownWest
+  expected_settings_version: 2.0
+  start_hint: 请打开DronePractice的城市地图并点击运行；停止其他占用41451的场景。
+  control_method: velocity
+vlm:
+  model: null
+  timeout_s: 90
+  max_subgoals: 8
+  max_requests: 8
+map:
+  grid_resolution_m: 2.0
+  horizontal_fov_deg: 90.0
+  pointcloud_stride: 24
+  max_depth_m: 80.0
+  max_occupied_cells: 12000
+  local_summary_radius_m: 80.0
+safety:
+  horizontal_fov_deg: 90.0
+  depth_patch_radius_px: 7
+  min_valid_depth_pixels: 5
+  min_valid_depth_m: 0.5
+  max_depth_m: 80.0
+  clearance_margin_m: 1.5
+  min_step_m: 0.5
+  max_step_m: 5.0
+  max_vertical_step_m: 5.0
+  trajectory_sample_m: 0.75
+run:
+  max_steps: 30
+  max_blocked_replans: 5
+results_dir: runs/ue
+navigation:
+  event_driven: true
+  directional_search: true
+  cache_routes: true
+  semantic_horizon_m: 6
+  max_goal_steps: 3
+  max_goal_age_s: 30
+  goal_tolerance_m: 0.75
+  above_object_success_radius_m: 10.0
+  default_tree_clearance_m: 2.0
+  explicit_height_success_radius_m: 2.0
+  tree_fine_range_m: 20.0
+  tree_coarse_standoff_m: 18.0
+  tree_coarse_max_flight_m: 80.0
+  tree_coarse_timeout_s: 100.0
+  tree_fine_standoff_m: 10.0
+  tree_identity_tolerance_m: 5.0
+  tree_step_m: 5.0

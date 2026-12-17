@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>uav_vln_ego_bridge</name>
+  <version>0.1.0</version>
+  <description>TCP bridge between the Windows UAV-VLN loop and ROS EGO-Planner.</description>
+  <maintainer email="uav-vln@example.com">UAV-VLN local integration</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>ego_planner</exec_depend>
+  <exec_depend>quadrotor_msgs</exec_depend>
+  <export/>
+</package>

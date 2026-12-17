@@ -1,0 +1,96 @@
+simulator:
+  vehicle_name: SimpleFlight
+  camera_name: '0'
+  horizontal_fov_deg: 90.0
+  expected_image_width: 640
+  expected_image_height: 360
+  pose_tolerance_m: 0.4
+  backend: direct
+  host: 127.0.0.1
+  port: 41451
+  client_source: ../UAV/AirSim/Microsoft-AirSim/PythonClient
+  speed_m_s: 1.0
+  coarse_speed_m_s: 2.0
+  max_command_distance_m: 5.0
+  move_timeout_s: 15
+  client_module: airsim
+  scene_bgr: true
+  reset_after_experiment: true
+  name: CityEnviron
+  expected_settings_version: 1.2
+  start_hint: 请先打开项目中的scripts/open_cityenviron.bat，确保只有这张地图占用 41451 端口。
+  control_method: velocity
+  takeoff_before_planning: true
+  takeoff_height_m: 3.0
+vlm:
+  model: null
+  timeout_s: 45
+  max_subgoals: 8
+  max_requests: 8
+map:
+  grid_resolution_m: 2.0
+  horizontal_fov_deg: 90.0
+  pointcloud_stride: 8
+  max_depth_m: 80.0
+  max_occupied_cells: 12000
+  local_summary_radius_m: 80.0
+safety:
+  horizontal_fov_deg: 90.0
+  depth_patch_radius_px: 7
+  min_valid_depth_pixels: 5
+  min_valid_depth_m: 0.5
+  max_depth_m: 80.0
+  clearance_margin_m: 1.5
+  min_step_m: 0.5
+  max_step_m: 5.0
+  max_vertical_step_m: 5.0
+  trajectory_sample_m: 0.75
+run:
+  max_steps: 30
+  max_blocked_replans: 5
+results_dir: runs/cityenviron
+navigation:
+  event_driven: true
+  directional_search: true
+  cache_routes: true
+  semantic_horizon_m: 6
+  max_goal_steps: 3
+  max_goal_age_s: 30
+  goal_tolerance_m: 0.75
+  above_object_success_radius_m: 10.0
+  default_tree_clearance_m: 2.0
+  explicit_height_success_radius_m: 2.0
+  visual_arrival_review: true
+  level_overhead_approach: true
+  minimum_overhead_clearance_m: 1.0
+  tree_observation_clearance_m: 5.0
+  far_review_range_m: 40.0
+  max_depth_m: 150.0  # 目标定位距离；局部避障地图仍按 map.max_depth_m 更新
+  tree_fine_range_m: 10.0
+  tree_coarse_standoff_m: 9.0
+  tree_coarse_max_flight_m: 80.0
+  tree_coarse_timeout_s: 100.0
+  tree_fine_standoff_m: 5.0
+  tree_identity_tolerance_m: 5.0
+  tree_step_m: 5.0
+
+planner:
+  rolling_cloud_map: true
+  map_size_x: 32.0
+  map_size_y: 32.0
+  map_size_z: 28.0
+  virtual_ceiling: -1.0
+  backend: ego
+  obstacle_avoidance: ego_only
+  continuous_coarse_tracking: true
+  wsl_distro: Ubuntu-20.04
+  wsl_exe: auto
+  host: 127.0.0.1
+  port: 8765
+  auto_start: true
+  startup_timeout_s: 60
+  tracking_wait_timeout_s: 12
+  request_timeout_s: 12
+  min_lookahead_m: 3.0
+  max_step_m: 5.0
+  log_path: runs/ego-bridge.log
