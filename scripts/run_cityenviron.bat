@@ -3,7 +3,7 @@ chcp 65001 >nul
 setlocal
 set "UAV_TASK_VERSION=CityV1"
 set "UAV_EXPERIMENT_STAGE=cross"
-echo CityEnviron transfer experiment
+echo CityEnviron
 echo Keep the simulator running after launching open_cityenviron.bat.
 echo A uses a single candidate. D runs the full method.
 set "group="

@@ -1,4 +1,4 @@
-"""Run DowntownWest V4 and CityEnviron navigation from the command line."""
+"""Run DowntownWest and CityEnviron navigation from the command line."""
 from __future__ import annotations
 
 import argparse

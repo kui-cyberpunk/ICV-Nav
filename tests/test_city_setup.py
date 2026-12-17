@@ -1,4 +1,4 @@
-"""Check CityV1 start poses, image decoding and task geometry offline."""
+"""Check CityEnviron start poses, image decoding and task geometry offline."""
 import json
 import math
 from types import SimpleNamespace

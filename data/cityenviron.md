@@ -1,6 +1,6 @@
-# CityEnviron V1 flight tasks
+# CityEnviron tasks
 
-[DowntownWest V4 tasks](downtownwest_v4.md) · [Simulator setup](../README.md#fly-in-cityenviron)
+[DowntownWest tasks](downtownwest.md) · [Simulator setup](../README.md#fly-in-cityenviron)
 
 Start the [CityEnviron scene](../scripts/open_cityenviron.bat) and wait for the map to load. Run the [experiment launcher](../scripts/run_cityenviron.bat), select method `A` or `D`, enter a task ID and confirm with `y`. The runner reads this table and sets the start pose automatically.
 
@@ -32,6 +32,4 @@ Each pair uses one target. The first instruction asks the drone to stop nearby (
 | 11 | F | -20 | Fly to the nearest bus shelter straight ahead relative to the takeoff heading and stop nearby. | [-35, 17, 1.9] |
 | 12 | F | -20 | Fly to the nearest bus shelter straight ahead relative to the takeoff heading and stop within 5 m horizontally. | [-35, 17, 1.9] |
 
-## Evaluation
-
-The controller receives the task instruction. The evaluator reads [target annotations](../configs/cityenviron_truth.json) after the flight. See the [scoring rules](../README.md#evaluation) for target identity, horizontal error and collisions.
+See [target annotations](../configs/cityenviron_truth.json) and [evaluation criteria](../README.md#evaluation).

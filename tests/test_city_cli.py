@@ -1,4 +1,4 @@
-"""Exercise CityV1 task selection, start poses and single-flight sessions with mock clients."""
+"""Exercise CityEnviron task selection, start poses and single-flight sessions with mock clients."""
 import json
 import sys
 from types import SimpleNamespace
@@ -17,7 +17,7 @@ def city(tmp_path, monkeypatch):
     monkeypatch.setattr(experiment_sheet, "PROJECT_ROOT", tmp_path)
     cmd = "Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby."
     (tmp_path / "data").mkdir()
-    (tmp_path / "data/cityenviron_v1.md").write_text(
+    (tmp_path / "data/cityenviron.md").write_text(
         "| ID | Start | Yaw | Instruction | Start NED (m) |\n"
         "| --- | --- | ---: | --- | --- |\n"
         f"| 01 | A | 0 | {cmd} | [5, 10, 0] |\n"

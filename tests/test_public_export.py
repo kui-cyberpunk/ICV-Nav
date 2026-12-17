@@ -3,7 +3,7 @@ import json
 from icv_nav import experiment_sheet
 
 
-def test_v4_json_export(tmp_path, monkeypatch):
+def test_downtownwest_json_export(tmp_path, monkeypatch):
     monkeypatch.setenv("UAV_INSTANCE_METHOD", "D")
     monkeypatch.setenv("UAV_TASK_VERSION", "V4")
     command, task = experiment_sheet.select_task("01", "UE-DowntownWest")

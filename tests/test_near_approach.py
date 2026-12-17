@@ -1,4 +1,4 @@
-"""Test V4 approach geometry, logging and control with synthetic observations."""
+"""Test DowntownWest approach geometry, logging and control with synthetic observations."""
 import importlib.util
 import json
 import math

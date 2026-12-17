@@ -33,7 +33,7 @@ def _task_rows(filename):
 def city_tasks():
     return {
         key: dict(id=key, cmd=cmd, start=start, yaw=int(yaw), ned=json.loads(ned))
-        for key, start, yaw, cmd, ned in _task_rows("cityenviron_v1.md")
+        for key, start, yaw, cmd, ned in _task_rows("cityenviron.md")
     }
 
 
@@ -49,10 +49,10 @@ def select_task(text, scene_name=None):
         task = tasks[key]
         print(f"CityEnviron task {key} (start {task['start']}, yaw {task['yaw']:g} deg) | {task['cmd']}")
         return task["cmd"], key
-    tasks = {row[0]: row[3] for row in _task_rows("downtownwest_v4.md")}
+    tasks = {row[0]: row[3] for row in _task_rows("downtownwest.md")}
     key = text.strip().zfill(2)
     if key in tasks:
-        print(f"DowntownWest V4 task {key} | {tasks[key]}")
+        print(f"DowntownWest task {key} | {tasks[key]}")
         return tasks[key], key
     normalize = lambda s: s.strip().rstrip(".!").strip()
     matches = [key for key, command in tasks.items() if normalize(command) == normalize(text)]

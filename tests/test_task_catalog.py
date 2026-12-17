@@ -1,4 +1,4 @@
-"""Verify that task selection and post-flight evaluation share the V4 catalog."""
+"""Verify that task selection and post-flight evaluation share the DowntownWest catalog."""
 import os
 import sys
 import unittest
@@ -16,7 +16,7 @@ class TaskCatalogTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_v4_routes_and_postflight_use_the_same_catalog(self):
+    def test_downtownwest_routes_and_postflight_use_the_same_catalog(self):
         for task in range(1, 21):
             with self.subTest(task=task):
                 command, number = experiment_sheet.select_task(str(task))

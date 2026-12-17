@@ -18,7 +18,7 @@ with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
 
 class DPlusEntryTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Batch menus require the Windows command shell")
-    def test_v4_and_city_menus_keep_each_group_separate(self):
+    def test_downtownwest_and_city_menus_keep_each_group_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "run_experiment.bat").write_bytes(
@@ -43,6 +43,7 @@ class DPlusEntryTests(unittest.TestCase):
                             ["cmd.exe", "/d", "/c", "menu.bat"], cwd=folder, input=choice + "\n",
                             encoding="utf-8", capture_output=True,
                         )
+                        self.assertNotIn(version, result.stdout.partition("STUB")[0])
                         self.assertEqual(result.stderr, "")
                         if expected is None:
                             self.assertEqual(result.returncode, 2)
@@ -51,13 +52,13 @@ class DPlusEntryTests(unittest.TestCase):
                             self.assertEqual(result.returncode, 0)
                             self.assertIn(f"STUB {version} {expected} {config}", result.stdout.splitlines())
 
-    def test_v4_dplus_selection_and_formal_export(self):
+    def test_downtownwest_dplus_selection_and_formal_export(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(experiment_sheet, "PROJECT_ROOT", Path(tmp) / "project"), \
                 patch.object(experiment_row, "ROOT", Path(tmp) / "project"), \
                 patch.dict(os.environ, UAV_INSTANCE_METHOD="D+", UAV_EXPERIMENT_STAGE="formal",
                            UAV_NEAR_APPROACH="1", UAV_TASK_VERSION="V4"):
-            catalog = Path(tmp) / "project/data/downtownwest_v4.md"
+            catalog = Path(tmp) / "project/data/downtownwest.md"
             catalog.parent.mkdir(parents=True)
             catalog.write_text("I=(0,0,138)\n|17|I|0|Find the first bench.|bench|20|C|\n", encoding="utf-8")
             scene = "UE-DowntownWest"

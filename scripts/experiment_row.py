@@ -13,7 +13,7 @@ DOWNTOWN = "UE-DowntownWest"
 
 
 def downtown_task(task, instruction):
-    catalog = ROOT / "data/downtownwest_v4.md"
+    catalog = ROOT / "data/downtownwest.md"
     text = catalog.read_text(encoding="utf-8-sig")
     row = next(line for line in text.splitlines() if line.startswith(f"|{task:02d}|"))
     _, start, _, command, actor, _, kind = row.strip("|").split("|")
@@ -83,7 +83,7 @@ def extract(path):
     city_bounds = None
     if scene == DOWNTOWN:
         if task is None or version != "V4" or run.get("experiment_stage") != "formal":
-            raise ValueError("Select a DowntownWest V4 experiment log.")
+            raise ValueError("Select a DowntownWest experiment log.")
         start, xyz, actor, radius = downtown_task(task, instruction)
     elif scene == "CityEnviron" and version == "CityV1":
         if method not in {"A", "D"} or (method == "D" and near is False):

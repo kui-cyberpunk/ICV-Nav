@@ -4,7 +4,7 @@
 
 [Installation](#installation) · [Quick start](#quick-start) · [Simulation setup](#configuration) · [Evaluation](#evaluation) · [ROS bridge](ros/README.md)
 
-**Flight tasks** · [DowntownWest V4 (20)](data/downtownwest_v4.md) · [CityEnviron V1 (12)](data/cityenviron_v1.md)
+**Tasks** · [DowntownWest (20)](data/downtownwest.md) · [CityEnviron (12)](data/cityenviron.md)
 
 ## Introduction
 
@@ -34,15 +34,13 @@ The [navigation loop](icv_nav/loop.py) coordinates three decisions. The [planner
 | M2 · Instruction-consistent verification | Compares the new candidates with the instruction and uses the last target position to resolve close choices. | [Verification](icv_nav/instance_selection.py) |
 | M3 · Visibility-aware approach | Estimates foreground depth and selects an approach point inside the requested radius. | [Depth estimation](icv_nav/bev.py) · [Approach selection](icv_nav/instance_selection.py) |
 
-## Demonstration
-
-Each pair below starts with the same view. The DowntownWest pair changes which light to approach. The CityEnviron pair keeps the fountain fixed and changes where the drone should stop.
+## Example instructions
 
 | Scene | Task | Instruction |
 | --- | --- | --- |
-| [DowntownWest V4](data/downtownwest_v4.md) | 01 | Fly to the first streetlight straight ahead, counting from the takeoff point, and stop nearby. |
-| DowntownWest V4 | 02 | Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby. |
-| [CityEnviron](data/cityenviron_v1.md) | 09 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop nearby. |
+| DowntownWest | 01 | Fly to the first streetlight straight ahead, counting from the takeoff point, and stop nearby. |
+| DowntownWest | 02 | Fly to the second streetlight straight ahead, counting from the takeoff point, and stop nearby. |
+| CityEnviron | 09 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop nearby. |
 | CityEnviron | 10 | Fly to the nearest fountain straight ahead relative to the takeoff heading and stop within 5 m horizontally. |
 
 ### Try object selection offline
@@ -61,7 +59,7 @@ for phrase in ("first streetlight", "second streetlight"):
     print(phrase, target["name"])
 ```
 
-The first instruction selects `near` and the second selects `far`. To run both flight examples, follow the [DowntownWest](#fly-in-downtownwest) and [CityEnviron](#fly-in-cityenviron) instructions below.
+The first instruction selects `near` and the second selects `far`.
 
 ## Requirements
 
@@ -87,7 +85,7 @@ Skip this section for the local example and the simulator-free test subset. For 
 
 | Scene | Client | Flight profile | Setup |
 | --- | --- | --- | --- |
-| DowntownWest V4 | Cosys-AirSim | [ue_ego.yaml](configs/ue_ego.yaml) | Open the Unreal project and load `Downtown_West/Maps/Demo_Environment`. |
+| DowntownWest | Cosys-AirSim | [ue_ego.yaml](configs/ue_ego.yaml) | Open the Unreal project and load `Downtown_West/Maps/Demo_Environment`. |
 | CityEnviron | Microsoft AirSim | [cityenviron_ego.yaml](configs/cityenviron_ego.yaml) | Launch the packaged scene with [cityenviron_camera.json](configs/cityenviron_camera.json). |
 
 The profiles resolve `simulator.client_source` from the repository root. The default layout places `UAV/` beside `ICV-Nav/`, with each client under `UAV/AirSim/<distribution>/PythonClient`. If your layout differs, adjust the profiles and the [DowntownWest](scripts/open_downtownwest.ps1) or [CityEnviron](scripts/open_cityenviron.bat) launcher paths.
@@ -109,7 +107,7 @@ For the full suite, point [ue.yaml](configs/ue.yaml) and [cityenviron.yaml](conf
 
 ### Fly in DowntownWest
 
-Use the [DowntownWest task list](data/downtownwest_v4.md) to set the start pose before each run. For tasks `01` and `02`, set Unreal's Player Start to `(-22500, -4000, 138)` cm, yaw `120°`, roll and pitch `0°`. Press **Play**.
+Use the [DowntownWest task list](data/downtownwest.md) to set the start pose before each run. For tasks `01` and `02`, set Unreal's Player Start to `(-22500, -4000, 138)` cm, yaw `120°`, roll and pitch `0°`. Press **Play**.
 
 Run the camera check first. It saves `rgb.png`, `depth_m.npy` and `check.json` without flying or calling the model. Then start the experiment launcher.
 
@@ -135,7 +133,7 @@ python -m icv_nav check --config configs/cityenviron_ego.yaml
 .\scripts\run_cityenviron.bat
 ```
 
-Select `D`, enter `09` and confirm with `y`. The runner sets the starting pose and heading for the selected task in the [CityEnviron task list](data/cityenviron_v1.md). Run the launcher again with `10` to request the tighter stopping radius. CityEnviron accepts task numbers `01` through `12`.
+Select `D`, enter a [CityEnviron task ID](data/cityenviron.md) and confirm with `y`. The launcher sets the start pose automatically. Try `09` and `10` to compare stopping distances at the same fountain.
 
 ## Evaluation
 
@@ -150,13 +148,7 @@ python -X utf8 scripts/experiment_row.py "runs/ue/your_flight.json"
 python -X utf8 scripts/experiment_row.py "runs/cityenviron/your_flight.json"
 ```
 
-A joint pass requires all three conditions.
-
-- `last` is `correct`. The other identity labels are `incorrect` and `unverified`.
-- `error_m <= radius`. The default horizontal radius is 10 m for “nearby” and 5 m for the explicit close-range tasks.
-- `collisions` is zero.
-
-The `reported` field records the controller's own completion decision separately.
+A flight passes if the final target is correct, the horizontal error is within the requested radius and there are no collisions. The default radius is 10 m. Close-range tasks specify 5 m. The controller’s own completion decision is recorded separately in `reported`.
 
 ## Acknowledgements
 
